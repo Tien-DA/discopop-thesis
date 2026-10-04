@@ -178,7 +178,7 @@ _deps
 
 **/.discopop
 **/prog
-mcp_server_validation/.workspaces
+# mcp_server_validation/.workspaces
 mcp_server_validation/runs
 
 # results of the pass overhead benchmark (benchmark/pass_overhead)
