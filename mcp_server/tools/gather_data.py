@@ -55,7 +55,7 @@ TOOL = Tool(
     annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True, openWorldHint=False),
     description=(
         "Run the complete DiscoPoP data collection pipeline and detect parallelization patterns. "
-        "Call this after set_compile_script and create_execution_configuration. "
+        "Call this after prepare_project_analysis. "
         "\n\n"
         "The pipeline consists of two phases:\n"
         "\n"
@@ -372,9 +372,9 @@ def _hotspot_instrument(
     # honours a per-configuration compile.sh override, falling back to the shared script
     compile_sh = Path(resolve_compile_script_path(str(configs_dir), build_owner_of(str(configs_dir), config_name)))
     if not compile_sh.exists():
-        return {"status": "error", "message": "compile.sh not found. Run set_compile_script first."}
+        return {"status": "error", "message": "compile.sh not found. Run prepare_project_analysis first."}
     if not hd_settings.exists():
-        return {"status": "error", "message": "hd_settings.json not found. Run initialize_discopop_directory first."}
+        return {"status": "error", "message": "hd_settings.json not found. Run prepare_project_analysis first."}
 
     # Skipped only when the results cover exactly the requested configurations: the data of the project is
     # replaced by the runs of all of them together, so a configuration that is missing needs every run again.
@@ -610,9 +610,9 @@ def _instrument_project(
     # honours a per-configuration compile.sh override, falling back to the shared script
     compile_sh = Path(resolve_compile_script_path(str(configs_dir), build_owner_of(str(configs_dir), config_name)))
     if not compile_sh.exists():
-        return {"status": "error", "message": "compile.sh not found. Run set_compile_script first."}
+        return {"status": "error", "message": "compile.sh not found. Run prepare_project_analysis first."}
     if not dp_settings.exists():
-        return {"status": "error", "message": "dp_settings.json not found. Run initialize_discopop_directory first."}
+        return {"status": "error", "message": "dp_settings.json not found. Run prepare_project_analysis first."}
 
     # Skipped only when the profiling output is current as well: if profiling still has to run, it needs the build.
     dyn_deps = profiler_dir / "dynamic_dependencies.txt"
