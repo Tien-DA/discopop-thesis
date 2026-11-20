@@ -40,6 +40,12 @@ class BenchmarkRunner:
 
         FORCE_MCP
             Same runtime as MCP, with a mandatory MCP workflow in the prompt.
+
+        PREPARED_MCP
+            Same MCP runtime and mandatory MCP workflow as FORCE_MCP, but DiscoPoP
+            is not set up or analyzed by the agent. The runner copies the .discopop
+            output of the FULL_DISCOPOP run of the same invocation into the agent
+            workspace. FULL_DISCOPOP must therefore precede PREPARED_MCP in MODES.
     """
 
     MODES = (
@@ -47,8 +53,10 @@ class BenchmarkRunner:
         "full_discopop",
         "mcp",
         "force_mcp",
+        "prepared_mcp",
     )
-    MCP_MODES = ("mcp", "force_mcp")
+    MCP_MODES = ("mcp", "force_mcp", "prepared_mcp")
+    PREPARED_STATUS = "prepared_discopop_missing"
 
     # The agent follows the selected condition's prompt. A coding agent can still
     # stop after making an edit that fails the final, external evaluation, though.
@@ -236,6 +244,7 @@ class BenchmarkRunner:
             if status in {
                 "discopop_failed",
                 "runner_failed",
+                self.PREPARED_STATUS,
             }:
                 accuracy = "N/A"
 
@@ -346,6 +355,12 @@ class BenchmarkRunner:
         # MCP / FORCE_MCP:
         #     Do not prepare or run DiscoPoP in advance. The agent may use the
         #     enabled MCP server according to the condition's prompt.
+        #
+        # PREPARED_MCP:
+        #     Do not run DiscoPoP again. Copy the .discopop output of this run's
+        #     FULL_DISCOPOP workspace into the agent workspace, then let the
+        #     agent use the MCP server on top of it. The source task directory
+        #     is never modified.
         # --------------------------------------------------------------
 
         discopop_result = None
@@ -392,6 +407,31 @@ class BenchmarkRunner:
                     "workspace": str(workspace),
                     "discopop": discopop_result,
                 }
+
+        elif mode == "prepared_mcp":
+
+            staging_error = self._stage_prepared_discopop(
+                source=case_output / "full_discopop" / "workspace",
+                workspace=workspace,
+            )
+
+            if staging_error is not None:
+                print()
+                print(f"[Benchmark] {staging_error}")
+
+                return {
+                    "mode": mode,
+                    "case": case.name,
+                    "success": False,
+                    "status": self.PREPARED_STATUS,
+                    "error": staging_error,
+                    "workspace": str(workspace),
+                }
+
+            print()
+            print(
+                "[Benchmark] Using prepared DiscoPoP analysis; DiscoPoP is not run again."
+            )
 
         elif mode in self.MCP_MODES:
 
@@ -457,7 +497,6 @@ class BenchmarkRunner:
             "[Benchmark] Starting Agent..."
         )
 
-        session_started = time.perf_counter()
         start_time = time.perf_counter()
 
         llm_result = self.llm.run(
@@ -593,11 +632,12 @@ class BenchmarkRunner:
 
             session_id = remediation_result.get("session_id") or session_id
 
-        agent_latency = sum(
+        # Latency covers only agent invocations, from prompt submission until
+        # each invocation returns. Evaluation and patch creation are excluded.
+        latency = sum(
             attempt["latency_seconds"]
             for attempt in attempts
         )
-        latency = time.perf_counter() - session_started
 
         # --------------------------------------------------------------
         # 7. Create patch
@@ -645,7 +685,6 @@ class BenchmarkRunner:
             ),
 
             "latency_seconds": latency,
-            "agent_latency_seconds": agent_latency,
 
             "tokens": {
                 "uncached_input": usage.get("uncached_input_tokens", 0),
@@ -734,14 +773,12 @@ class BenchmarkRunner:
                 {
                     key: value
                     for key, value in attempt.items()
-                    if key != "llm_result"
+                    if key not in ("llm_result", "evaluation")
                 }
                 for attempt in attempts
             ],
 
-            "evaluation": evaluation,
-
-            "performance": evaluation.get("performance"),
+            "performance": self._slim_performance(evaluation.get("performance")),
             "performance_point": self._performance_point(evaluation),
 
             "discopop": discopop_result,
@@ -800,6 +837,20 @@ class BenchmarkRunner:
                 if isinstance(count, int):
                     tools[name] = tools.get(name, 0) + count
         return {"used": bool(tool_calls), "tool_calls": tool_calls, "tools": dict(sorted(tools.items()))}
+
+    @staticmethod
+    def _slim_performance(performance: Any) -> Any:
+        """Drop duplicated raw output; full build logs and samples stay in evaluation.json."""
+        if not isinstance(performance, dict):
+            return performance
+        slim = dict(performance)
+        command = performance.get("command")
+        if isinstance(command, dict):
+            slim["command"] = {key: value for key, value in command.items() if key != "stdout"}
+        report = performance.get("report")
+        if isinstance(report, dict):
+            slim["report"] = {key: value for key, value in report.items() if key != "build_commands"}
+        return slim
 
     @staticmethod
     def _performance_point(evaluation: dict[str, Any]) -> int | None:
@@ -948,7 +999,54 @@ class BenchmarkRunner:
                 print("  Full precision, samples and build details are saved in evaluation.json.")
             return
 
+        if isinstance(report.get("measurements"), list) and isinstance(report.get("comparisons"), list):
+            cls._print_single_workload_performance(report, result)
+            return
+
         cls._print_performance_metric(report)
+
+    @classmethod
+    def _print_single_workload_performance(cls, report: dict[str, Any], result: dict[str, Any]) -> None:
+        """Print a flat single-workload report (correctness tasks) with the parallel-task tables."""
+        measurements = {item.get("label"): item for item in report.get("measurements", [])
+                        if isinstance(item, dict)}
+        comparisons = [item for item in report.get("comparisons", []) if isinstance(item, dict)]
+        reference = measurements.get("official_reference", {})
+        candidate = measurements.get("candidate", {})
+        workers = report.get("workers", candidate.get("workers", reference.get("workers")))
+        scope = {"end_to_end_wall_time_seconds_per_process": "Program"}.get(
+            report.get("metric"), report.get("metric", "unspecified"))
+
+        def milliseconds(item: dict[str, Any]) -> str:
+            value = item.get("median")
+            return f"{value * 1000:.3f}" if isinstance(value, (int, float)) else "-"
+
+        print(f"  Primary: performance / {scope} / {workers}t vs official reference; "
+              f"{report.get('repetitions')} paired rounds.")
+        print("\n  Times (median, ms)")
+        cls._print_performance_table(
+            ["Scope", f"Ref {workers}t", f"Candidate {workers}t"],
+            [[scope, milliseconds(reference), milliseconds(candidate)]])
+        if comparisons:
+            print("\n  Speedup (paired median) [95% confidence interval]")
+            cls._print_performance_table(
+                ["Scope", f"{workers}t vs ref"],
+                [[scope, cls._format_speedup({
+                    "confidence_interval_95": report.get("confidence_interval_95"),
+                    **comparisons[0],
+                })]])
+        print()
+        print("  t = threads; ref = official reference at matching thread count; >1 is better; ? = inconclusive.")
+        details = result.get("files", {}).get("evaluation")
+        if details:
+            path = Path(details)
+            try:
+                path = path.relative_to(Path.cwd())
+            except ValueError:
+                pass
+            print(f"  Full precision, samples and build details: {path}")
+        else:
+            print("  Full precision, samples and build details are saved in evaluation.json.")
 
     @staticmethod
     def _print_performance_table(headers: list[str], rows: list[list[str]]) -> None:
@@ -1111,6 +1209,11 @@ unavailable to you. Make the smallest necessary source change, then run
                 case
             )
 
+        if mode == "prepared_mcp":
+            return self.prompts.build_prepared_mcp(
+                case
+            )
+
         raise ValueError(
             f"Unknown benchmark mode: {mode}"
         )
@@ -1118,6 +1221,45 @@ unavailable to you. Make the smallest necessary source change, then run
     # ==================================================================
     # WORKSPACE
     # ==================================================================
+
+    @staticmethod
+    def _stage_prepared_discopop(
+        source: Path,
+        workspace: Path,
+    ) -> Union[str, None]:
+        """
+        Copy the DiscoPoP output of a FULL_DISCOPOP workspace into the agent workspace.
+
+        Returns an error message when the analysis is missing or incomplete,
+        otherwise None.
+        """
+
+        prepared = Path(source).resolve() / ".discopop"
+        profiler = prepared / "profiler"
+
+        missing = [
+            name
+            for name in DiscoPoPRunner.REQUIRED_ANALYSIS_FILES
+            if not (profiler / name).is_file()
+        ]
+
+        if missing:
+            return (
+                "Prepared DiscoPoP analysis is missing or incomplete at "
+                f"{profiler} (missing: {', '.join(missing)}). The FULL_DISCOPOP "
+                "mode of this run must complete successfully before PREPARED_MCP."
+            )
+
+        destination = Path(workspace).resolve() / ".discopop"
+        if destination.exists():
+            shutil.rmtree(destination)
+
+        shutil.copytree(
+            prepared,
+            destination,
+        )
+
+        return None
 
     @staticmethod
     def _prepare_workspace(

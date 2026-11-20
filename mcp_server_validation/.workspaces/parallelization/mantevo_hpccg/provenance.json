@@ -1,0 +1,12 @@
+{
+  "suite": "Mantevo HPCCG",
+  "upstream_repository": "https://github.com/Mantevo/HPCCG",
+  "commit": "80dd2f12a4e8aa70c330a5686cdda3fd187c2545",
+  "source_paths": ["."],
+  "packaging_changes": [
+    "The upstream C++ sources and headers are copied into src; the upstream Makefile is replaced by a root Makefile.",
+    "The #pragma omp directives guarded by USING_OMP in ddot.cpp, waxpby.cpp and HPC_sparsemv.cpp are removed so the baseline is serial. main.cpp keeps its upstream guards, which are inactive in the baseline build.",
+    "tests/reference holds the same serial baseline as src and is the evaluator's trusted reference."
+  ],
+  "license": "BSD 3-Clause (Sandia Corporation); copied as LICENSE"
+}

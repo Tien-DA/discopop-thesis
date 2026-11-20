@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_lud_openmp",
+  "task": "Parallelize the Rodinia LU decomposition baseline with OpenMP. The baseline factorizes the matrix in place on one thread. Each loop updates independent matrix elements, so the parallel version must reproduce the serial single-precision factorization exactly. Preserve the factorization output and keep genuine OpenMP parallel work.",
+  "language": "C",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/lud_base -i input/matrix_256.dat",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

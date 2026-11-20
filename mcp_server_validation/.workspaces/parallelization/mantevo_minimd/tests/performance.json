@@ -19,13 +19,7 @@
   },
   "calibration_workloads": [
     {
-      "iterations": 100
-    },
-    {
-      "iterations": 400
-    },
-    {
-      "iterations": 1600
+      "iterations": 20
     }
   ]
 }

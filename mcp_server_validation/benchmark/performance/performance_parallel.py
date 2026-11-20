@@ -168,9 +168,9 @@ class Experiment:
     def __init__(self, root, reference, work, config):
         self.root, self.reference, self.work, self.config = root, reference, work, config
         self.kind = config["kind"]
-        self.compiler = shlex.split(os.environ.get("CXX" if self.kind != "polybench" else "CC",
+        self.compiler = shlex.split(os.environ.get("CC" if self.kind in ("polybench", "lud") else "CXX",
                                                    "mpicxx" if self.kind == "minimd" else
-                                                   "c++" if self.kind == "hotspot" else "cc"))
+                                                   "c++" if self.kind in ("hotspot", "hpccg") else "cc"))
         if self.kind == "minimd":
             self.compiler = shlex.split(os.environ.get("MPICXX", "mpicxx"))
         self.flags = ["-O3", *omp_flags()]
@@ -185,13 +185,29 @@ class Experiment:
         self.build_commands.append(args)
         command(args, cwd=cwd, timeout=180)
 
-    def invocation(self, executable, workers, workload):
+    def lud_input(self, size):
+        """Diagonally dominant matrix generated per workload; the same generator as the task input."""
+        path = self.work / f"matrix_{size}.dat"
+        if not path.exists():
+            rng = random.Random(size)
+            rows = [" ".join(f"{rng.random() + (size if i == j else 0):.6f}" for j in range(size))
+                    for i in range(size)]
+            path.write_text(f"{size}\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        return path
+
+    def invocation(self, executable, workers, workload, verify=False):
         args = [str(executable)]
         if self.kind == "hotspot":
             inputs = self.reference / "input"
             args += ["512", "512", str(workload["iterations"]), str(workers),
                      str(inputs / "temp_512"), str(inputs / "power_512"),
                      str(self.work / "hotspot-output")]
+        elif self.kind == "lud":
+            args += ["-i", str(self.lud_input(workload["size"]))]
+            if verify:
+                args.append("-v")
+        elif self.kind == "hpccg":
+            args += [str(dimension) for dimension in workload["dims"]]
         elif self.kind == "minimd":
             args = ["mpirun", "-np", "1", *args, "-i",
                     str(self.reference / "src/in.lj.miniMD"), "-n", str(workload["iterations"]),
@@ -232,7 +248,8 @@ class Experiment:
         if self.kind == "polybench":
             trusted = self.root / "tests/reference"
             header = trusted / self.config["header"]
-            common = ["-std=c11", "-D_POSIX_C_SOURCE=200112L", "-DSMALL_DATASET",
+            # _XOPEN_SOURCE exposes M_PI (used by atax/bicg); matches parallel_validation.py.
+            common = ["-std=c11", "-D_POSIX_C_SOURCE=200112L", "-D_XOPEN_SOURCE=600", "-DSMALL_DATASET",
                       "-DPOLYBENCH_TIME", "-DPOLYBENCH_NO_FLUSH_CACHE",
                       *[f"-D{name}={value}" for name, value in workload["dimensions"].items()],
                       "-include", str(trusted / "polybench.h"), "-include", str(header),
@@ -258,6 +275,14 @@ class Experiment:
         elif self.kind == "hotspot":
             kernel = (self.root / "src" if candidate else self.root / "tests/reference") / "hotspot.cpp"
             self.compile([*self.compiler, *flags, str(kernel), "-o", str(executable)])
+        elif self.kind == "lud":
+            source_dir = self.root / "src" if candidate else self.root / "tests/reference"
+            sources = [source_dir / name for name in ("lud.c", "lud_base.c", "common.c")]
+            self.compile([*self.compiler, *flags, *map(str, sources), "-lm", "-o", str(executable)])
+        elif self.kind == "hpccg":
+            source_dir = self.root / "src" if candidate else self.root / "tests/reference"
+            sources = sorted(source_dir.glob("*.cpp"))
+            self.compile([*self.compiler, *flags, *map(str, sources), "-lm", "-o", str(executable)])
         else:
             flags += ["-DMPICH_IGNORE_CXX_SEEK", "-DDEVICE=1", "-DUSE_SIMD", "-DNOCHUNK", "-mavx"]
             src = source / "src"
@@ -335,6 +360,23 @@ class Experiment:
                 except RuntimeError as error:
                     raise RuntimeError(f"{side}, workers={workers}, workload={workload}: {error}") from error
                 continue
+            if self.kind in ("lud", "hpccg"):
+                stdout = command(self.invocation(binary, workers, workload, verify=self.kind == "lud"),
+                                 cwd=self.work, env=environment(workers)).stdout
+                if self.kind == "lud":
+                    # Wall-clock time is the only nondeterministic line; the verification dump is exact.
+                    text = re.sub(r"^Time consumed\(ms\):.*\n?", "", stdout, flags=re.M)
+                    if ">>>Verify<<<<" not in text:
+                        raise RuntimeError("missing LUD verification output")
+                    controls.append(text)
+                else:
+                    rows = [(" ".join(match[1].split()), float(match[2])) for match in re.finditer(
+                        r"^(Initial Residual = |Iteration = \s*\d+\s+Residual = |Number of iterations: |"
+                        r"Final residual: )(\S+)\s*$", stdout, re.M)]
+                    if not rows or not all(math.isfinite(value) for _, value in rows):
+                        raise RuntimeError("missing or non-finite HPCCG residual validation output")
+                    controls.append(rows)
+                continue
             stdout = self.run(binary, workers, workload)[2]
             if self.kind == "hotspot":
                 output = self.work / "hotspot-output"
@@ -353,13 +395,19 @@ class Experiment:
                 equal = len(candidate) == len(controls[0]) and all(
                     math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-7)
                     for a, b in zip(candidate, controls[0]))
+            elif self.kind == "hpccg":
+                equal = len(candidate) == len(controls[0]) and all(
+                    key == reference_key and math.isclose(value, reference, rel_tol=1e-6, abs_tol=1e-10)
+                    for (key, value), (reference_key, reference) in zip(candidate, controls[0]))
             else:
                 equal = candidate == controls[0]
             if not equal:
                 raise RuntimeError("candidate output differs from reference at performance workload")
         return dict(passed=True, workers=[1, 4],
                     method={"polybench": "formatted_array_dump_sha256_and_byte_count",
-                            "hotspot": "output_file_sha256", "minimd": "thermodynamic_values_tolerance_1e-7"}[self.kind])
+                            "hotspot": "output_file_sha256", "minimd": "thermodynamic_values_tolerance_1e-7",
+                            "lud": "lud_factorization_dump_exact",
+                            "hpccg": "cg_residual_history_tolerance_1e-6"}[self.kind])
 
     def measure(self, workload):
         validation = self.validate(workload)

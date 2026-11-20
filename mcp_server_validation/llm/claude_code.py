@@ -279,12 +279,14 @@ class ClaudeCodeClient:
                 event_type = event.get("type")
 
                 if event_type == "system" and event.get("subtype") == "init":
-                    init_event = event
-                    availability = summarize_mcp_availability(
-                        init_event, self.mcp_server.name, mcp_enabled, 0
-                    )
-                    print(f"[Claude] MCP initial status: {availability['initial_status']}")
-                    print(f"[Claude] MCP advertised tools: {len(availability['advertised_tools'])}")
+                    # Claude re-emits init when a background task wakes it up; only the first one is the startup snapshot.
+                    if not init_event:
+                        init_event = event
+                        availability = summarize_mcp_availability(
+                            init_event, self.mcp_server.name, mcp_enabled, 0
+                        )
+                        print(f"[Claude] MCP initial status: {availability['initial_status']}")
+                        print(f"[Claude] MCP advertised tools: {len(availability['advertised_tools'])}")
                     continue
 
                 if event_type == "result":

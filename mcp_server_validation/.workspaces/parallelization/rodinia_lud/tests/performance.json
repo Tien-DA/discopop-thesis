@@ -1,0 +1,14 @@
+{
+  "kind": "lud",
+  "small_workload": {
+    "size": 256
+  },
+  "calibration_workloads": [
+    {
+      "size": 512
+    },
+    {
+      "size": 1024
+    }
+  ]
+}
