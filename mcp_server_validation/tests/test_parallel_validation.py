@@ -289,6 +289,10 @@ class OracleTests(unittest.TestCase):
                 text = mutate_hotspot(text, variant)
                 text = restrict_parallel(placeholder_control(text, variant), variant)
                 (root / "src/hotspot.cpp").write_text(text)
+            elif task == "rodinia_lud":
+                self.prepare_lud(root, variant)
+            elif task == "mantevo_hpccg":
+                self.prepare_hpccg(root, variant)
             else:
                 self.prepare_minimd(root, variant)
                 config = json.loads((root / "benchmark.json").read_text())
@@ -324,6 +328,35 @@ class OracleTests(unittest.TestCase):
             if task == "mantevo_minimd" and variant in {"wrong_output", "wrong_four_threads"}:
                 self.assertIn("output comparison:", output, context)
                 self.assertIn("miniMD reference mismatch", output, context)
+
+    @staticmethod
+    def prepare_lud(root, variant):
+        kernel = root / "src/lud_base.c"
+        text = kernel.read_text()
+        if variant == "valid":
+            # Parallelize over matrix columns; k must be private because it is an inner loop variable.
+            text = text.replace("for (j=i; j<size; j++){",
+                                "#pragma omp parallel for private(sum, k)\n         for (j=i; j<size; j++){", 1)
+            text = text.replace("for (j=i+1;j<size; j++){",
+                                "#pragma omp parallel for private(sum, k)\n         for (j=i+1;j<size; j++){", 1)
+        elif variant == "wrong_output":
+            text = replace_once(text, "a[i*size+j]=sum;", "a[i*size+j]=sum+1e-3f;")
+        elif variant != "serial":
+            raise AssertionError(f"unknown LUD control: {variant}")
+        kernel.write_text(text)
+
+    @staticmethod
+    def prepare_hpccg(root, variant):
+        kernel = root / "src/HPC_sparsemv.cpp"
+        text = kernel.read_text()
+        if variant == "valid":
+            text = replace_once(text, "  for (int i=0; i< nrow; i++)",
+                                "#pragma omp parallel for\n  for (int i=0; i< nrow; i++)")
+        elif variant == "wrong_output":
+            text = replace_once(text, "      y[i] = sum;", "      y[i] = sum * 1.0001;")
+        elif variant != "serial":
+            raise AssertionError(f"unknown HPCCG control: {variant}")
+        kernel.write_text(text)
 
     @staticmethod
     def prepare_minimd(root, variant):
@@ -410,6 +443,30 @@ class MiniMDValidationTests(OracleTests):
         for variant in ("serial", "wrong_output", "wrong_four_threads", "wrong_threads", "nonfinite", "missing_output", "compile_error", "runtime_error"):
             with self.subTest(control=variant):
                 self.check("mantevo_minimd", variant, reject=True)
+
+
+class LUDValidationTests(OracleTests):
+    @classmethod
+    def setUpClass(cls):
+        require_toolchain("cc")
+
+    def test_controls(self):
+        self.check("rodinia_lud", "valid")
+        for variant in ("serial", "wrong_output"):
+            with self.subTest(control=variant):
+                self.check("rodinia_lud", variant, reject=True)
+
+
+class HPCCGValidationTests(OracleTests):
+    @classmethod
+    def setUpClass(cls):
+        require_toolchain("c++")
+
+    def test_controls(self):
+        self.check("mantevo_hpccg", "valid")
+        for variant in ("serial", "wrong_output"):
+            with self.subTest(control=variant):
+                self.check("mantevo_hpccg", variant, reject=True)
 
 
 class OracleGapTests(OracleTests):

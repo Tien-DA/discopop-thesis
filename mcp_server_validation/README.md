@@ -9,12 +9,22 @@ task in four conditions:
 | `full_discopop` | Source tree plus DiscoPoP analysis generated before the agent starts. |
 | `mcp` | Source tree plus the enabled DiscoPoP MCP server; the agent may use it when useful. |
 | `force_mcp` | Same MCP runtime, with required DiscoPoP setup and analysis, followed by encouraged use of the remaining tools. |
+| `prepared_mcp` | Same MCP runtime and required MCP workflow as `force_mcp`, but DiscoPoP is already prepared in the source workspace; the agent does not repeat setup or analysis. |
 
 `mcp` measures voluntary tool adoption. `force_mcp` changes only the prompt's
 `BENCHMARK CONDITION`: it requires MCP tools to set up DiscoPoP and generate
 analysis, then asks the agent to make an effort to use the remaining tools to
 complete the task. Tool selection and subsequent steps follow tool descriptions
-and returned evidence, without prescribing tool names. Server configuration, workspace isolation, evaluation,
+and returned evidence, without prescribing tool names. `prepared_mcp` removes
+the agent-side setup and analysis cost from that workflow. Within each run,
+`prepared_mcp` copies the `.discopop` output of that run's `full_discopop` workspace
+into its own agent workspace. The source task directory is never modified, and
+DiscoPoP is not timed in `prepared_mcp`. If the required analysis files are
+missing (`profiler/Data.xml`, `dynamic_dependencies.txt`, `static_dependencies.txt`,
+`ast_dump.json`), the mode records `prepared_discopop_missing` and does not run the agent.
+`FULL_DISCOPOP` must precede `PREPARED_MCP` in `MODES`.
+
+Server configuration, workspace isolation, evaluation,
 token accounting, and timing are identical. The runner does not execute tools
 on the agent's behalf or add a separate compliance gate to the correctness score;
 tool calls and their results remain visible in the recorded events.
@@ -286,10 +296,10 @@ and `events.jsonl` records OpenCode events used to count tokens and MCP calls.
 Each MCP condition has one result row, `mcp` or `force_mcp`, in individual and
 batch summaries. Its
 token totals include every agent step, including initial DiscoPoP setup and
-analysis tool calls. `agent_latency_seconds` includes all agent invocations
-and their tool execution; `latency_seconds` (the summary's Latency column)
-also includes the evaluator runs between invocation start and final evaluation.
-Setup costs are not subtracted. Results do not contain separate cold/warm
+analysis tool calls. `latency_seconds` (the summary's Latency column) is the sum of
+agent invocations, measured from prompt submission until each invocation returns,
+including its tool execution. Evaluator runs, patch creation and DiscoPoP stages are
+excluded. Setup costs inside agent invocations are not subtracted. Results do not contain separate cold/warm
 measurements or `warm_usage`, `warm_latency_seconds`, or `tokens.warm` fields.
 
 ## Performance measurements
@@ -339,7 +349,7 @@ write only the JSON report to stdout; diagnostic output belongs on stderr.
 
 ### Parallelization tasks: controlled paired measurements
 
-All 32 parallelization tasks delegate to `benchmark/performance/performance_parallel.py`
+All 34 parallelization tasks delegate to `benchmark/performance/performance_parallel.py`
 through `BENCHMARK_PARALLEL_PERFORMANCE_TOOL`, set by the evaluator. Their hidden
 `tests/performance.json` specifies sources and bounded workload candidates.
 The evaluator freshly compiles candidate and reference with the same compiler
@@ -418,8 +428,8 @@ controls discussed by [LLVM](https://llvm.org/docs/Benchmarking.html).
 ### Self-checking parallelization correctness oracles
 
 `tests/test_parallel_validation.py` exercises the existing task oracles in
-temporary workspaces. It covers all 30 PolyBench kernels, Rodinia Hotspot, and
-miniMD, without an agent, DiscoPoP, or performance timing. The single file contains
+temporary workspaces. It covers all 30 PolyBench kernels, Rodinia Hotspot, Rodinia
+LUD, Mantevo HPCCG, and miniMD, without an agent, DiscoPoP, or performance timing. The single file contains
 the shared runner and family-specific controls; it does not modify task oracles,
 inputs, or reference fixtures.
 

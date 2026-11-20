@@ -10,6 +10,7 @@ import argparse
 import math
 import os
 from pathlib import Path
+import random
 import re
 import shlex
 import shutil
@@ -444,15 +445,130 @@ def validate_minimd(root, work):
     require_parallel(report, sites)
 
 
+LUD_SOURCES = ("lud.c", "lud_base.c", "common.c")
+LUD_TIMING = re.compile(r"^Time consumed\(ms\):.*\n?", re.M)
+
+
+def lud_matrix(path, size, seed):
+    """Write a diagonally dominant matrix so the unpivoted factorization is stable."""
+    rng = random.Random(seed)
+    rows = [" ".join(f"{rng.random() + (size if i == j else 0):.6f}" for j in range(size))
+            for i in range(size)]
+    path.write_text(f"{size}\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def lud_output(stdout, label):
+    # Wall-clock time is the only nondeterministic line; the verification dump is exact.
+    text = LUD_TIMING.sub("", stdout)
+    if ">>>Verify<<<<" not in text:
+        raise ValidationFailure(f"missing LUD verification output: {label}")
+    return text
+
+
+def build_c(compiler, sources, work, output, *, extra=()):
+    checked([*compiler, "-O3", "-fopenmp", *extra, *map(str, sources), "-lm", "-o", output],
+            cwd=work, build=True)
+
+
+def validate_lud(root, work):
+    """Rodinia LU decomposition: exact comparison of the factorization dump."""
+    compiler = shlex.split(os.environ.get("CC") or "cc")
+    reference = work / "reference"
+    candidate = work / "candidate"
+    build_c(compiler, [root / "tests/reference" / name for name in LUD_SOURCES], work, reference)
+    build_c(compiler, [root / "src" / name for name in LUD_SOURCES], work, candidate)
+    expected = {}
+    for size in (64, 128):
+        matrix = lud_matrix(work / f"matrix_{size}.dat", size, seed=size)
+        expected[size] = lud_output(
+            checked([reference, "-v", "-i", matrix], cwd=work).stdout, f"reference size={size}")
+        for workers in (1, 4):
+            actual = lud_output(checked([candidate, "-v", "-i", matrix], cwd=work,
+                                        workers=workers).stdout, f"candidate size={size}")
+            compare_bytes(actual, expected[size], f"candidate size={size} workers={workers}")
+    # Probe the factorization kernel only; the verification dump runs outside the probe window.
+    text, sites = instrument((root / "src/lud_base.c").read_text(), r"lud_base")
+    diagnostic = work / "diagnostic"
+    shutil.copytree(root / "src", diagnostic)
+    (diagnostic / "lud_base.c").write_text(text)
+    build_c(compiler, [diagnostic / name for name in LUD_SOURCES], work, work / "diagnostic_lud")
+    report = work / "workers.txt"
+    actual = lud_output(checked([work / "diagnostic_lud", "-v", "-i", work / "matrix_128.dat"],
+                                cwd=work, workers=4, report=report).stdout, "diagnostic")
+    compare_bytes(actual, expected[128], "diagnostic size=128 workers=4")
+    require_parallel(report, sites)
+
+
+HPCCG_SOURCES_GLOB = "*.cpp"
+HPCCG_LINE = re.compile(
+    r"^(Initial Residual = |Iteration = \s*\d+\s+Residual = |Number of iterations: |Final residual: )(\S+)\s*$",
+    re.M)
+HPCCG_SIZES = ("20 20 20", "12 24 16")
+
+
+def hpccg_history(stdout, label):
+    """Residual history and iteration count. Timing and YAML fields are ignored."""
+    rows = [(" ".join(match[1].split()), float(match[2])) for match in HPCCG_LINE.finditer(stdout)]
+    keys = [key for key, _ in rows]
+    if not rows or "Initial Residual =" not in keys or "Number of iterations:" not in keys \
+            or "Final residual:" not in keys:
+        raise ValidationFailure(f"missing HPCCG residual output: {label}")
+    if not all(math.isfinite(value) for _, value in rows):
+        raise ValidationFailure(f"non-finite HPCCG residual: {label}")
+    return rows
+
+
+def hpccg_compare(actual, expected, label):
+    print(f"output comparison: {label}", file=sys.stderr)
+    if [key for key, _ in actual] != [key for key, _ in expected]:
+        raise ValidationFailure(f"HPCCG residual history structure differs from reference: {label}")
+    for (key, value), (_, reference) in zip(actual, expected):
+        # Reductions may reorder sums; the sub-1e-10 residual tail is roundoff noise.
+        if not math.isclose(value, reference, rel_tol=1e-6, abs_tol=1e-10):
+            raise ValidationFailure(
+                f"HPCCG reference mismatch ({label}, {key}): candidate={value}, reference={reference}")
+
+
+def validate_hpccg(root, work):
+    """Mantevo HPCCG: CG residual history within roundoff tolerance, plus a parallel-kernel probe."""
+    compiler = shlex.split(os.environ.get("CXX") or "c++")
+    reference = work / "reference"
+    candidate = work / "candidate"
+    build_c(compiler, sorted((root / "tests/reference").glob(HPCCG_SOURCES_GLOB)), work, reference)
+    build_c(compiler, sorted((root / "src").glob(HPCCG_SOURCES_GLOB)), work, candidate)
+    expected = {}
+    for size in HPCCG_SIZES:
+        dims = size.split()
+        expected[size] = hpccg_history(
+            checked([reference, *dims], cwd=work).stdout, f"reference size={size}")
+        for workers in (1, 4):
+            actual = hpccg_history(checked([candidate, *dims], cwd=work, workers=workers).stdout,
+                                   f"candidate size={size}")
+            hpccg_compare(actual, expected[size], f"candidate size={size} workers={workers}")
+    # Probe the sparse matrix-vector product, the dominant CG kernel.
+    text, sites = instrument((root / "src/HPC_sparsemv.cpp").read_text(), r"HPC_sparsemv")
+    diagnostic = work / "diagnostic"
+    shutil.copytree(root / "src", diagnostic)
+    (diagnostic / "HPC_sparsemv.cpp").write_text(text)
+    build_c(compiler, sorted(diagnostic.glob(HPCCG_SOURCES_GLOB)), work, work / "diagnostic_hpccg")
+    report = work / "workers.txt"
+    actual = hpccg_history(checked([work / "diagnostic_hpccg", *HPCCG_SIZES[0].split()], cwd=work,
+                                   workers=4, report=report).stdout, "diagnostic")
+    hpccg_compare(actual, expected[HPCCG_SIZES[0]], "diagnostic size=20x20x20 workers=4")
+    require_parallel(report, sites)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("family", choices=("polybench", "hotspot", "minimd"))
+    parser.add_argument("family", choices=("polybench", "hotspot", "minimd", "lud", "hpccg"))
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="parallel-validation-") as temporary:
             {"polybench": validate_polybench, "hotspot": validate_hotspot,
-             "minimd": validate_minimd}[args.family](args.root.resolve(), Path(temporary))
+             "minimd": validate_minimd, "lud": validate_lud,
+             "hpccg": validate_hpccg}[args.family](args.root.resolve(), Path(temporary))
     except (ValidationFailure, OSError, ValueError) as error:
         print(f"parallel validation failed: {error}", file=sys.stderr)
         return error.code if isinstance(error, ValidationFailure) else 1

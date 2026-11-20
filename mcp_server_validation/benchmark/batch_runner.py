@@ -37,7 +37,7 @@ class BatchBenchmarkRunner:
 
     @staticmethod
     def _accuracy(result: dict[str, Any]) -> str:
-        if result.get("status") in {"discopop_failed", "runner_failed"}:
+        if result.get("status") in {"discopop_failed", "runner_failed", "prepared_discopop_missing"}:
             return "N/A"
         return "PASS" if result.get("success", False) else "FAIL"
 

@@ -1,0 +1,17 @@
+{
+  "kind": "hpccg",
+  "small_workload": {
+    "dims": [20, 20, 20]
+  },
+  "calibration_workloads": [
+    {
+      "dims": [40, 40, 40]
+    },
+    {
+      "dims": [64, 64, 64]
+    },
+    {
+      "dims": [80, 80, 80]
+    }
+  ]
+}

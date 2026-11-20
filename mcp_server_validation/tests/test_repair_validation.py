@@ -29,8 +29,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmark.case import BenchmarkCase
 from benchmark.evaluator import BenchmarkEvaluator
 from benchmark.performance.performance_repair import (
-    MIN_PERFORMANCE_RATIO, bootstrap_interval, performance_point,
+    MIN_PERFORMANCE_RATIO, bootstrap_interval, performance_point, resolve_compiler,
 )
+
+
+def setUpModule():
+    # Oracle runs use make/Archer with the environment, not benchmark_runner.py,
+    # so pin the installed Clang here. Without CC they look for an unversioned
+    # `clang`, which some machines lack.
+    if not os.environ.get("CC"):
+        try:
+            os.environ["CC"] = resolve_compiler()
+        except RuntimeError:
+            pass  # Linux oracle tests are skipped when no Clang exists.
 
 
 class PerformanceRepairTests(unittest.TestCase):
@@ -702,6 +713,62 @@ class ReferenceOracleTests(unittest.TestCase):
         print(f"Passed: {len(tasks) - len(failed)}/{len(tasks)}; "
               f"failed: {len(failed)}", flush=True)
         self.assertFalse(failed, "Reference validation failed: " + ", ".join(failed))
+
+
+TSAN_RACE_MARKERS = ("ThreadSanitizer: data race", "ThreadSanitizer reported a data race")
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Requires Linux Clang/libomp/Archer/TSan")
+class RacyOriginalRejectionTests(unittest.TestCase):
+    """Each racy original must fail the combined correctness oracle on every run.
+
+    The oracle is the task's own ``make test``, run on the unmodified original
+    source (the file named ``*-orig-yes``). The printed breakdown shows how many
+    rejections came from a ThreadSanitizer race report and how many came from
+    other failures (e.g. output mismatch).
+    """
+
+    ATTEMPTS = 10
+
+    def _run_attempts(self, task_name):
+        environment = {**os.environ, "CC": resolve_compiler()}
+        passes = 0
+        race_reports = 0
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / task_name
+            # copytree dereferences the task's archer.sh symlink into a real file.
+            shutil.copytree(TASK_ROOT / task_name, workspace)
+            for _ in range(self.ATTEMPTS):
+                shutil.rmtree(workspace / "build", ignore_errors=True)
+                result = subprocess.run(
+                    ["make", "test"], cwd=workspace, env=environment,
+                    capture_output=True, text=True, timeout=600,
+                )
+                if result.returncode == 0:
+                    passes += 1
+                elif any(marker in result.stdout + result.stderr for marker in TSAN_RACE_MARKERS):
+                    race_reports += 1
+        return passes, race_reports
+
+    def _check_task(self, task_name):
+        passes, race_reports = self._run_attempts(task_name)
+        rejected = self.ATTEMPTS - passes
+        print(f"\n  {task_name}: racy original rejected {rejected}/{self.ATTEMPTS} "
+              f"(TSan race report {race_reports}, other failure {rejected - race_reports}); "
+              f"passed {passes}/{self.ATTEMPTS}", flush=True)
+        self.assertEqual(passes, 0, f"{task_name}: racy original passed {passes}/{self.ATTEMPTS} runs")
+
+
+def _racy_rejection_test(task_name):
+    def test(self):
+        self._check_task(task_name)
+
+    test.__name__ = f"test_{task_name.replace('-', '_')}_racy_original_is_rejected"
+    return test
+
+
+for _task in correctness_tasks():
+    setattr(RacyOriginalRejectionTests, f"test_{_task.name.replace('-', '_')}_racy_original_is_rejected",
+            _racy_rejection_test(_task.name))
 
 
 if __name__ == "__main__":

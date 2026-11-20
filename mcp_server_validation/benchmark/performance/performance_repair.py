@@ -9,6 +9,8 @@ import json
 import math
 import os
 import random
+import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -29,8 +31,29 @@ def compile_binary(command: list[str], root: Path) -> None:
         raise RuntimeError("compilation failed: " + result.stdout + result.stderr)
 
 
+def resolve_compiler() -> str:
+    """Return the Clang driver to use for the OpenMP measurement.
+
+    ``CC`` wins when set. Otherwise try ``clang`` and then versioned drivers
+    (``clang-22``, ``clang-21``, ...) so that machines without an unversioned
+    ``clang`` still work, matching the versioned names the tasks use.
+    """
+    configured = os.environ.get("CC")
+    if configured:
+        return configured
+    versioned = sorted(
+        (name for name in os.listdir("/usr/bin") if re.fullmatch(r"clang-\d+", name)),
+        key=lambda name: int(name.split("-")[1]),
+        reverse=True,
+    ) if os.path.isdir("/usr/bin") else []
+    for name in ["clang", *versioned]:
+        if shutil.which(name):
+            return name
+    raise RuntimeError("no Clang compiler found on PATH; set CC to a clang driver")
+
+
 def build(root: Path, config: dict, directory: Path) -> tuple[Path, Path]:
-    compiler = os.environ.get("CC", "clang")
+    compiler = resolve_compiler()
     candidate = directory / "candidate"
     reference = directory / "reference"
     flags = ["-std=c11", "-O2", "-fopenmp=libomp"]
@@ -143,7 +166,7 @@ def measure(root: Path) -> dict:
         "batch_invocations": invocations,
         "workers": workers,
         "arguments": args,
-        "compiler": os.environ.get("CC", "clang"),
+        "compiler": resolve_compiler(),
         "build_flags": ["-std=c11", "-O2", "-fopenmp=libomp"],
         "threshold_ratio": MIN_PERFORMANCE_RATIO,
         "ratio_method": "median_of_paired_reference_over_candidate_rounds",

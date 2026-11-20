@@ -100,6 +100,31 @@ understand, repair, or validate the task. Decide independently whether to use
 them, which tools to use, and how much analysis the task needs.
 """
 
+    # ==================================================================
+    # PREPARED MCP
+    # ==================================================================
+
+    def build_prepared_mcp(
+        self,
+        case: BenchmarkCase,
+    ) -> str:
+        common = self._build_common(case)
+
+        discopop_path = case.workspace / ".discopop"
+
+        return common + f"""
+BENCHMARK CONDITION:
+You are working in the PREPARED_MCP condition.
+The DiscoPoP MCP server is enabled. DiscoPoP has already been set up and analyzed
+for this workspace, and its prepared output is available in: {discopop_path}
+You must use the MCP tools to solve this task. The DiscoPoP setup and analysis are
+already prepared: do not call any MCP tool that prepares DiscoPoP or generates its
+analysis again, and do not run DiscoPoP instrumentation or profiling yourself.
+Use the remaining MCP tools that work on the prepared analysis, guided by their
+descriptions and the evidence they return, to complete the task.
+Choose the tools and subsequent steps that fit the task.
+"""
+
     def build_force_mcp(
         self,
         case: BenchmarkCase,

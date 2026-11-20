@@ -1,0 +1,13 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": ["openmp/lud/base/lud.c", "openmp/lud/base/lud_base.c", "openmp/lud/common/common.c", "openmp/lud/common/common.h"],
+  "packaging_changes": [
+    "The non-parallel base implementation (openmp/lud/base) is the serial baseline; it contains no OpenMP directives.",
+    "The base and common sources are flattened into src, so the upstream #include \"common.h\" resolves unchanged.",
+    "The input matrix is a diagonally dominant synthetic matrix generated with a fixed seed, because the Rodinia LUD data files are not part of the mirror."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}

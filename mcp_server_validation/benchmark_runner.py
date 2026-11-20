@@ -150,6 +150,20 @@ def main():
         else BenchmarkSelector.select(cases)
     )
 
+    # Correctness tasks need a Clang driver. Without CC, make and Archer fall
+    # back to an unversioned `clang`, which some machines lack; the agent then
+    # switches to gcc, which Archer rejects. Pin the installed Clang for the
+    # agent, the build/test command and the performance tool. Polybench and
+    # miniMD tasks keep their own compiler defaults.
+    # `case` is None when the user selects "all"; in that case the batch
+    # includes correctness tasks if any loaded case uses that repository.
+    selected_cases = cases if case is None else [case]
+    needs_clang = any(c.repository == "openmp_correctness_repair" for c in selected_cases)
+    if needs_clang and not os.environ.get("CC"):
+        from benchmark.performance.performance_repair import resolve_compiler
+
+        os.environ["CC"] = resolve_compiler()
+
     # ==============================================================
     # Create the coding agent client
     #

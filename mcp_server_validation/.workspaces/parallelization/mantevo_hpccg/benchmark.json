@@ -1,0 +1,10 @@
+{
+  "name": "mantevo_hpccg_openmp",
+  "task": "Parallelize the Mantevo HPCCG conjugate-gradient mini-application with OpenMP. The serial baseline runs its sparse matrix-vector product, dot products and vector updates on one thread. Preserve the residual history and the solution of the conjugate-gradient iteration, and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/test_HPCCG 64 64 64",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}
