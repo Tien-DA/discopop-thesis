@@ -1,0 +1,6 @@
+{
+  "kind": "drb",
+  "candidate": "src/DRB074-flush-orig-yes.c",
+  "reference": "tests/reference/DRB076-flush-orig-no.c",
+  "workers": 4
+}

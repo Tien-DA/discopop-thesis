@@ -20,15 +20,22 @@ from mcp.types import TextContent, Tool
 from discopop_library.ProjectManager.configurations.compile_script import resolve_compile_script_path
 from discopop_library.ProjectManager.configurations.execution import execute_configuration
 from mcp_server.tools.common.helpers import ToolContext
+from mcp_server.tools.common.discopop_data import enrich_suggestions, hotspots
+from mcp_server.tools.common.suggestions import MAX_LISTED_SUGGESTIONS, list_suggestions
 
 logger = logging.getLogger("discopop-mcp")
 
 TOOL = Tool(
     name="gather_data",
     description=(
-        "Collect runtime dependencies and detect parallelization opportunities for a prepared project. "
-        "Use a small representative configuration. Optional hotspot configurations focus analysis on hot code; "
-        "two different workloads improve classification. Current results are reused unless force=true."
+        "Second step: instrument, run and analyze a prepared project to find parallelization candidates. "
+        "Output: suggestions (id, file, line, OpenMP pragma) and suggestions_found. Use a small representative "
+        "configuration; hotspot configurations focus on hot code. Failures name the failing step and the compiler "
+        "or runtime cause. Results are reused unless force=true."
+        "Second step: instrument, run and analyze a prepared project to find parallelization candidates. "
+        "Output: suggestions (id, file, line, OpenMP pragma) and suggestions_found. Use a small representative "
+        "configuration; hotspot configurations focus on hot code. Failures name the failing step and the compiler "
+        "or runtime cause. Results are reused unless force=true."
     ),
     inputSchema={
         "type": "object",
@@ -666,6 +673,26 @@ def _restore_plain_build(
     return {"status": "success", "elapsed_time": elapsed, "settings": settings.name}
 
 
+def _failure_cause(stderr: Optional[str]) -> Optional[str]:
+    """A short, quotable reason taken from a failed step's stderr.
+
+    Callers used to get only "See steps.profiling" and had to open the JSON to learn
+    that the build broke on a header. Error lines are preferred; the first lines are
+    the fallback when no line mentions an error.
+    """
+    if not stderr:
+        return None
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    hits = [line for line in lines if "error" in line.lower() or "fatal" in line.lower()]
+    text = " | ".join((hits or lines)[:3])
+    return text[:400] or None
+
+
+def _with_cause(message: str, step: dict[str, Any]) -> str:
+    cause = _failure_cause(step.get("stderr"))
+    return f"{message} Cause: {cause}" if cause else message
+
+
 def _progress(step: int, total: int, label: str) -> None:
     from termcolor import colored
 
@@ -766,7 +793,7 @@ def _pipeline(
         result: dict[str, Any] = {
             "status": "error",
             "project_path": project_path,
-            "message": "Instrumentation failed. See steps.instrumentation for details.",
+            "message": _with_cause("Instrumentation failed. See steps.instrumentation for details.", instr),
             "hotspot_detection_enabled": hotspot_detection_enabled,
             "steps": steps,
         }
@@ -781,7 +808,7 @@ def _pipeline(
         result = {
             "status": "error",
             "project_path": project_path,
-            "message": "Profiling failed. See steps.profiling for details.",
+            "message": _with_cause("Profiling failed. See steps.profiling for details.", prof),
             "hotspot_detection_enabled": hotspot_detection_enabled,
             "steps": steps,
         }
@@ -796,7 +823,7 @@ def _pipeline(
         result = {
             "status": "error",
             "project_path": project_path,
-            "message": "Pattern detection failed. See steps.pattern_detection for details.",
+            "message": _with_cause("Pattern detection failed. See steps.pattern_detection for details.", detection),
             "hotspot_detection_enabled": hotspot_detection_enabled,
             "steps": steps,
         }
@@ -822,6 +849,18 @@ def _pipeline(
     suggestion_count = _count_suggestions(project_path)
     if suggestion_count is not None:
         result["suggestions_found"] = suggestion_count
+    summaries = list_suggestions(project_path)
+    if summaries:
+        # List the suggestions themselves so the next decision needs no extra call,
+        # with the explorer's pattern data (type, data-sharing lists, reductions).
+        enrich_suggestions(project_path, ctx, summaries)
+        result["suggestions"] = summaries[:MAX_LISTED_SUGGESTIONS]
+        if len(summaries) > MAX_LISTED_SUGGESTIONS:
+            result["suggestions_truncated"] = len(summaries) - MAX_LISTED_SUGGESTIONS
+    hot = hotspots(project_path, ctx)
+    if hot:
+        # Where the runtime goes, from DiscoPoP's hotspot analyzer.
+        result["hotspots"] = hot
     result["next_step"] = _next_step_hint(suggestion_count)
     return result
 

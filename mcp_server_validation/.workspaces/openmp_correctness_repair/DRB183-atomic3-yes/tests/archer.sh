@@ -1,1 +1,0 @@
-../../../../benchmark/validation/archer.sh

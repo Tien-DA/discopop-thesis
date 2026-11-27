@@ -1,0 +1,6 @@
+{
+  "kind": "drb",
+  "candidate": "src/DRB134-taskdep5-orig-omp45-yes.c",
+  "reference": "tests/reference/DRB133-taskdep5-orig-omp45-no.c",
+  "workers": 4
+}

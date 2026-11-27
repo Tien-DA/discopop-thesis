@@ -31,13 +31,23 @@ class BenchmarkLoader:
             task_path = benchmark_file.parent
 
             # The directory directly containing benchmark.json
-            # is the actual benchmark task.
-            repository_path = task_path.parent
+            # is the actual benchmark task. The first directory below
+            # the workspace root is the task family (repository); any
+            # directories in between group tasks into categories, e.g.
+            # openmp_data_race_repair/Y3_missing_synchronization/DRB106-...
+            relative_parts = task_path.relative_to(self.workspace_root).parts
+            if len(relative_parts) > 1:
+                repository_path = self.workspace_root / relative_parts[0]
+                category = "/".join(relative_parts[1:-1])
+            else:
+                repository_path = task_path.parent
+                category = ""
 
             case = self._load_case(
                 index=len(cases) + 1,
                 repository_path=repository_path,
                 task_path=task_path,
+                category=category,
             )
 
             cases.append(case)
@@ -74,6 +84,7 @@ class BenchmarkLoader:
         index: int,
         repository_path: Path,
         task_path: Path,
+        category: str = "",
     ) -> BenchmarkCase:
         """
         Load benchmark metadata from benchmark.json.
@@ -102,6 +113,7 @@ class BenchmarkLoader:
         return BenchmarkCase(
             index=index,
             repository=repository_path.name,
+            category=category,
             name=name,
             workspace=task_path,
             task=data["task"],

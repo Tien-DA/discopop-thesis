@@ -1,0 +1,14 @@
+{
+  "suite": "OmpSCR",
+  "version": "2.0",
+  "upstream_url": "https://sourceforge.net/projects/ompscr/files/OmpSCR/OmpSCR%20Full%20Distribution%20v2.0/OmpSCR_v2.0.tar.gz/download",
+  "source": "applications/c_LoopsWithDependencies/c_loopA.badSolution.c",
+  "reference": "applications/c_LoopsWithDependencies/c_loopA.solution1.c",
+  "debug_output": "applications/c_LoopsWithDependencies/debug_V.c",
+  "ground_truth": "race-positive (upstream: 'Result: NON-CORRECT!!!', backward dependency parallelized with PARALLEL FOR)",
+  "reference_ground_truth": "race-free official solution 1 (duplicate the full data)",
+  "modifications": [
+    "Program sources re-encoded from Latin-1 to UTF-8 (author names in comments only).",
+    "Support files (common/, include/, LICENSE) taken from OmpSCR v2.0.1, which adds an include guard and a (void) prototype to wtime.h."
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "ompscr",
+  "candidate": "src/c_loopA.badSolution.c",
+  "reference": "tests/reference/c_loopA.solution1.c",
+  "workers": 4,
+  "args": [
+    "10000",
+    "100"
+  ]
+}

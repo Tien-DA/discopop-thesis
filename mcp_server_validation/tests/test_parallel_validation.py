@@ -38,6 +38,15 @@ from benchmark.validation.parallel_validation import (
 )
 
 TASKS = Path(__file__).resolve().parents[1] / ".workspaces/parallelization"
+# Tasks are grouped by suite: mantevo/, polybench/, rodinia/<suite>_<program>.
+
+
+def task_path(name):
+    return TASKS / name.split("_", 1)[0] / name
+
+
+def all_tasks():
+    return sorted(path.parent for path in TASKS.glob("*/*/benchmark.json"))
 
 # Each insertion targets a dependency-independent kernel loop. Outer sequential
 # recurrence/reduction order is retained; private variables are explicit.
@@ -271,7 +280,7 @@ class OracleTests(unittest.TestCase):
         """Run the task's unchanged oracle against an isolated source control."""
         with tempfile.TemporaryDirectory(prefix="parallel-oracle-") as temporary:
             root = Path(temporary) / "task"
-            shutil.copytree(TASKS / task, root, ignore=shutil.ignore_patterns(
+            shutil.copytree(task_path(task), root, ignore=shutil.ignore_patterns(
                 "build", "Obj_*", "miniMD", ".discopop", ".git", "__pycache__", "*.pyc"))
             if task.startswith("polybench_"):
                 trusted = next(path for path in (root / "tests/reference").glob("*.c") if path.name != "polybench.c")
@@ -397,7 +406,7 @@ class PolyBenchValidationTests(OracleTests):
         require_toolchain("cc")
 
     def test_control_catalog_covers_every_kernel(self):
-        actual = {path.name.removeprefix("polybench_") for path in TASKS.glob("polybench_*")}
+        actual = {path.name.removeprefix("polybench_") for path in (TASKS / "polybench").glob("polybench_*")}
         self.assertEqual(actual, set(LOOPS) | SPECIAL)
 
 
@@ -413,7 +422,7 @@ def polybench_test(task):
     return test
 
 
-for _task in sorted(TASKS.glob("polybench_*")):
+for _task in sorted((TASKS / "polybench").glob("polybench_*")):
     setattr(PolyBenchValidationTests, "test_" + _task.name, polybench_test(_task.name))
 
 
@@ -504,7 +513,7 @@ def thermo_output(workers=4):
 
 class OracleSupportTests(unittest.TestCase):
     def test_every_control_can_be_instrumented_without_unbalanced_source(self):
-        for task in sorted(TASKS.glob("polybench_*")):
+        for task in sorted((TASKS / "polybench").glob("polybench_*")):
             with self.subTest(task=task.name):
                 reference = next(path for path in (task / "tests/reference").glob("*.c")
                                  if path.name != "polybench.c")
@@ -512,11 +521,11 @@ class OracleSupportTests(unittest.TestCase):
                 text, sites = instrument(original, r"kernel_\w+")
                 self.assertGreater(sites, 0)
                 Statements(text)
-        original = (TASKS / "rodinia_hotspot/tests/reference/hotspot.cpp").read_text()
+        original = (TASKS / "rodinia/rodinia_hotspot/tests/reference/hotspot.cpp").read_text()
         text, sites = instrument(hotspot_control(original), r"single_iteration")
         self.assertEqual(sites, 2)
         Statements(text)
-        original = (TASKS / "mantevo_minimd/tests/reference/force_lj.cpp").read_text()
+        original = (TASKS / "mantevo/mantevo_minimd/tests/reference/force_lj.cpp").read_text()
         text, sites = instrument(original, r"compute_(?:original|halfneigh|halfneigh_threaded|fullneigh)")
         self.assertGreater(sites, 0)
         Statements(text)
@@ -569,7 +578,9 @@ void kernel_example(void) { for (int i=0; i<8; ++i) { ; } }
                 require_parallel(report, 2)
 
     def test_copied_hidden_tests_have_a_standalone_helper(self):
-        for task in sorted(TASKS.iterdir()):
+        tasks = all_tasks()
+        self.assertEqual(len(tasks), 34)
+        for task in tasks:
             helper = task / "tests/parallel_validation.py"
             if not helper.is_symlink():
                 continue

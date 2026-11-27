@@ -31,7 +31,9 @@ TOOL = Tool(
     name="prepare_project_analysis",
     annotations=ToolAnnotations(idempotentHint=True),
     description=(
-        "Create DiscoPoP build and execution configuration for a project. Then call gather_data."
+        "First step for an unprepared project: records the build and a small representative run so DiscoPoP can "
+        "instrument and profile it. Output: the configuration name to pass to gather_data. Skip it when the "
+        "project is already prepared. If the result reports a build error, fix the build_command before retrying."
     ),
     inputSchema={
         "type": "object",

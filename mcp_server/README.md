@@ -111,57 +111,50 @@ Creates `.discopop`, writes the shared build script, and creates one execution c
 }
 ```
 
-### 2. `get_configurations`
+### 2. `gather_data`
 
-Retrieves the build scripts and execution configurations defined for a target project, reading `<project_path>/.discopop/project/configs/`.
-
-**Parameters:**
-- `project_path` (string, required): Path to the target project
-
-**Returns:** the shared `compile_script` and `validation_compile_script`, the `seq` / `dp` settings, and one entry per configuration with its `execute_script`, `compile_script_override`, `validate_script` and `validation_compile_script`. Each script is `null` when the corresponding file does not exist; an empty configuration list together with a null `compile_script` means the project has not been initialized yet.
-
-**Example:**
-```json
-{
-  "project_path": "./my_project"
-}
-```
-
-### 4. `get_execution_results`
-
-Retrieves execution results from prior program executions.
-
-**Parameters:**
-- `project_path` (string, required): Path to the target project
-
-Reads `<project_path>/.discopop/project/execution_results.json`.
-
-**Example:**
-```json
-{
-  "project_path": "./my_project"
-}
-```
-
-### 5. `get_data_dependencies`
-
-Returns data dependencies (RAW, WAR, WAW) that cross or lie within a specified code region. Results contain both statically and dynamically identified dependencies — dynamic profiling correctly captures aliasing and other cases that pure static analysis cannot resolve.
-
-Dependencies are grouped by direction:
-- `incoming` — source outside the region, sink inside
-- `outgoing` — source inside the region, sink outside
-- `intra_region` — both source and sink within the region
+Instruments, runs and analyzes a prepared project, then lists the parallelization suggestions. Requires `prepare_project_analysis`. Each suggestion carries its `id`, `file`, `line` (the loop the pragma is inserted before), the OpenMP `pragma` and `added_lines`, plus the explorer's pattern data: `pattern_type` (`do_all` or `reduction`), `private`, `firstprivate`, `lastprivate`, `shared`, `reduction` (as `operator:variable`), `collapse_level` and, when profiled, `iterations_count`. When hotspot configurations were given, `hotspots` lists the hottest code regions from DiscoPoP's hotspot analyzer by runtime share. Results are reused unless `force=true`.
 
 **Parameters:**
 - `project_path` (string, required): Absolute path to the project root
-- `file_path` (string, required): Absolute path to the source file
-- `start_line` (integer, required): First line of the code region (inclusive)
-- `end_line` (integer, required): Last line of the code region (inclusive)
-- `include_raw` / `include_war` / `include_waw` (boolean, optional): Filter by dependency type (default: all true)
-- `include_incoming` / `include_outgoing` / `include_intra_region` (boolean, optional): Filter by direction (default: all true)
-- `var_name` (string, optional): Restrict results to a specific variable; automatically excludes incoming dependencies (aliasing safety)
+- `config_name` (string, required): Prepared configuration name
+- `hotspot_config_names` (array, optional): Configurations used for hotspot profiling
+- `timeout_seconds` (integer, optional): Limit per pipeline step, default `3600`
+- `force` (boolean, optional): Re-run current analysis steps, default `false`
 
-This tool is cheap to call repeatedly — `DetectionResult` and `FileMapping` are cached in memory after the first load. Requires `gather_data` to have been run first.
+A failed step returns its cause from stderr in `message`, for example `Profiling failed. See steps.profiling for details. Cause: src/a.cpp:3: error: ...`.
+
+### 3. `get_loop_dependencies`
+
+Returns DiscoPoP's profiled data dependencies inside one loop, grouped by variable: RAW/WAR/WAW counts, whether the dependency is carried across iterations of this loop, and example source (write) and sink (read) lines. It also names the DiscoPoP pattern detected for the loop, if any, so it explains why a loop was or was not suggested. Requires `gather_data`.
+
+**Parameters:**
+- `project_path` (string, required): Absolute path to the project root
+- `file_path` (string, required): Source file, absolute or project-relative
+- `line` (integer, optional): Loop header line or any line in the loop; the innermost profiled loop containing it is used. Without it the tool lists the profiled loops of the file (`status: "needs_loop"`).
+- `max_variables` (integer, optional): Variables returned, 1-40, default `15`
+
+**Carried dependencies.** When the profiler was built with `DP_CALLTREE_PROFILING`, DiscoPoP's inter-iteration metadata decides (`dependency_basis: "discopop_metadata"`). Otherwise the tool derives it from the profiled lines (`dependency_basis: "dependency_line_order"`): a RAW dependency whose read line is not later than its write line reads a value from an earlier iteration. A dependency confined to an inner loop is listed under `carried_by_inner_loops`. Line order cannot tell the queried loop from an enclosing one, so such variables are reported in `possibly_loop_carried_variables` rather than `loop_carried_variables`.
+
+### 4. `assess_parallel_region`
+
+Assesses one OpenMP region for data-sharing hazards and suggests private, reduction and atomic candidates. The region is given by `file_path` with `start_line`/`end_line`, or by `symbol`. Without a bounded region the tool returns `status: "needs_region"` and a list of `candidates` (suggestions, then functions) to choose from, instead of an error. Pass `file_path` alone to list the candidates in one file.
+
+### 5. `triage_parallel_failure`
+
+Diagnoses an OpenMP correctness failure. It compares one-worker and multi-worker behavior, ranks likely shared-state causes and returns the smallest repair direction. Use it first when a parallel result is wrong or unstable.
+
+### 6. `validate_parallel_behavior`
+
+Validates a repair against a one-worker baseline over repeated multi-worker runs and returns a pass/fail gate. Use it after every concurrency fix.
+
+### 7. `evaluate_parallel_performance`
+
+Measures scaling for several thread counts and reports whether the code regresses, gains nothing, or scales. Use it after correctness passes and before autotuning.
+
+### 8. `manage_patches`
+
+Inspects or changes the suggestions: `list` shows them and which are applied; `apply` and `rollback` take `suggestion_ids` and modify source files. Requires `gather_data`. To choose among suggestions by measured speed, use `run_auto_tuning`.
 
 ### `diagnose_parallel_correctness`
 
@@ -175,7 +168,7 @@ Returns a bounded caller/callee slice for a function or method, including cross-
 
 Runs a prepared execution configuration with several `OMP_NUM_THREADS` values and repetitions. It reports compact output fingerprints, stability, and divergence from the one-thread baseline; it does not need or expose hidden tests.
 
-### 6. `run_auto_tuning`
+### 9. `run_auto_tuning`
 
 Runs the [empirical autotuner](../docs/tools/Autotuner.md) and returns the combination of suggestions it selected, so the choice of patches is measured rather than guessed. The tuner compiles, executes and validates candidate combinations in throwaway copies of the project and keeps the fastest one that still produces a valid result.
 
@@ -226,9 +219,9 @@ The server logs all incoming and outgoing communication:
 
 ```
 2026-05-19 10:30:00 - discopop-mcp - INFO - Starting DiscoPoP MCP Server (stdio mode)
-2026-05-19 10:30:05 - discopop-mcp - INFO - → Incoming call: get_configurations
+2026-05-19 10:30:05 - discopop-mcp - INFO - → Incoming call: gather_data
 2026-05-19 10:30:05 - discopop-mcp - DEBUG - Arguments: {"project_path": "./my_project"}
-2026-05-19 10:30:05 - discopop-mcp - INFO - ← Outgoing response: get_configurations
+2026-05-19 10:30:05 - discopop-mcp - INFO - ← Outgoing response: gather_data
 ```
 
 Enable `--debug` for full argument/response logging.
@@ -327,8 +320,8 @@ discopop_mcp_server --daemon-port 8888
 
 The daemon's `ToolContext` maintains two caches:
 
-- **`DetectionResult`** — loaded from `.discopop/explorer/detection_result_dump.json` using `jsonpickle` on the first call that needs it (e.g. `get_data_dependencies`, `get_parallelization_patches`). Subsequent calls skip the deserialization step entirely.
-- **`FileMapping`** — loaded from `.discopop/FileMapping.txt` on the first call to `get_data_dependencies`. Maps numeric file IDs to absolute source file paths.
+- **`DetectionResult`** — loaded from `.discopop/explorer/detection_result_dump.json` using `jsonpickle` on the first call that needs it (e.g. `assess_parallel_region`, `diagnose_parallel_correctness`). Subsequent calls skip the deserialization step entirely.
+- **`FileMapping`** — loaded from `.discopop/FileMapping.txt` on the first call that needs it. Maps numeric file IDs to absolute source file paths.
 
 Both caches are keyed by `project_path` and automatically invalidated when the underlying file's modification time changes (i.e., after `gather_data` runs again).
 

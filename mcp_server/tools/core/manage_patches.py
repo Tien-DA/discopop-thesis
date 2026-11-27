@@ -26,8 +26,9 @@ logger = logging.getLogger("discopop-mcp")
 TOOL = Tool(
     name="manage_patches",
     description=(
-        "List, apply, roll back, clear, or reload generated parallelization patches. "
-        "Requires gather_data. Prefer run_auto_tuning to choose IDs; apply and rollback modify source files."
+        "Inspect or change the suggestions from gather_data. action=list shows the suggestions and which are applied; "
+        "apply and rollback take suggestion_ids and modify source files. To choose among suggestions by measured "
+        "speed, use run_auto_tuning instead. Requires gather_data."
     ),
     inputSchema={
         "type": "object",

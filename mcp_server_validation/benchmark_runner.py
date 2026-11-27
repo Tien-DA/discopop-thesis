@@ -158,7 +158,7 @@ def main():
     # `case` is None when the user selects "all"; in that case the batch
     # includes correctness tasks if any loaded case uses that repository.
     selected_cases = cases if case is None else [case]
-    needs_clang = any(c.repository == "openmp_correctness_repair" for c in selected_cases)
+    needs_clang = any(c.repository == "openmp_data_race_repair" for c in selected_cases)
     if needs_clang and not os.environ.get("CC"):
         from benchmark.performance.performance_repair import resolve_compiler
 
