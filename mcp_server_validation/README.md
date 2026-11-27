@@ -34,15 +34,16 @@ task's lowercase `tests/` directory are copied only into the evaluator workspace
 so an agent cannot modify the oracle. Each mode writes its prompt, OpenCode event
 stream, evaluation result, patch, and summary under `runs/`.
 
-For the fourteen DataRaceBench repair tasks, see
+For the seventeen DataRaceBench repair tasks, see
 [official reference provenance](DATARACEBENCH_REFERENCES.md) for the verified
-race-free upstream programs. The OmpSCR dependency-loop reference is documented
-in [OmpSCR reference provenance](OMPSCR_REFERENCES.md).
+race-free upstream programs. The two OmpSCR dependency-loop tasks and their
+references are described in [TASKS.md](TASKS.md#ompscr-application); each task's
+`provenance.json` lists the changes made to the upstream files.
 
 ## Supported environment
 
 Run a complete benchmark on **Linux x86_64** (native Linux, a VM, or WSL2). The
-15 correctness-repair oracles use **Clang + LLVM libomp + Archer + ThreadSanitizer**.
+19 correctness-repair oracles use **Clang + LLVM libomp + Archer + ThreadSanitizer**.
 macOS is useful for Python unit tests and inspection; the full oracle requires Linux.
 
 Use Python 3.10–3.13, a recent Node.js LTS release, the LLVM race-checking toolchain,
@@ -82,31 +83,34 @@ Archer is explicitly enabled via `OMP_TOOL_LIBRARIES`; its verbose output is
 restricted to the self-check so it cannot contaminate candidate stdout or the
 OmpSCR vector on stderr. TSan uses `ignore_noninstrumented_modules=1` as
 [recommended by Archer](https://openmp.llvm.org/doxygen/dir_d25e7fcf0ab543d5b35a958546f34a9d.html),
-with `halt_on_error=1` and `exitcode=66`. The oracle sets its analysis options
+with `halt_on_error=1` and `exitcode=66`. A race is only reported when it
+interleaves in that run, so each oracle repeats every 2- and 4-worker run
+`REPAIR_TSAN_RUNS` times (fixed at 5 in `benchmark/validation/archer.sh`) and
+rejects on any race report or output mismatch. The oracle sets its analysis options
 explicitly rather than inheriting suppressions or disabled analysis.
 
 The shared `benchmark/validation/archer.sh` is linked from each hidden `tests/archer.sh`.
 Workspace copying dereferences the links, so detached evaluation workspaces
 contain a standalone copy. Original candidate/reference output checks remain
-in each task's `test_race.sh` for tasks without `expected.out`. For the five
+in each task's `test_race.sh` for tasks without `expected.out`. For the four
 tasks with `expected.out`, benchmark correctness checks only the candidate
 against that file: no official reference is compiled or run during `make test`.
 Reference files remain available for the separate reference-validation suite
 and paired performance measurements. Reference validation prints diagnostics directly
 and removes its isolated workspace after each task.
-For the five tasks with `tests/expected.out`, it also checks the unsanitized
+For the four tasks with `tests/expected.out`, it also checks the unsanitized
 reference stdout against that file for each 1/2/4-thread control. Matching uses
 the oracle's `grep -E` regular expressions (or `__EMPTY__`), not literal text
 equality. A mismatch fails reference validation even if the oracle passes.
 The DRB027 stdout adapter and DRB106 input adapter apply to these checks too;
 the terminal prints both adaptations and each expected-output check explicitly.
-For the other ten tasks, the nine DRB oracles compare stdout with the reference
+For the other fifteen tasks, the thirteen DRB oracles compare stdout with the reference
 using the same printed result format as the starting task. OmpSCR compiles both
 programs with `-DDEBUG` and the common hidden `debug_V.c` printer, then compares
 the final vector on stderr; stdout headers and timing are excluded.
 
 GCC/G++ packages are still needed by other task families and may provide the
-C++ standard library used by the DiscoPoP instrumenting compiler. The 15 repair
+C++ standard library used by the DiscoPoP instrumenting compiler. The 19 repair
 performance measurements now default to Clang/libomp too, without TSan or Archer;
 do not compare their timings directly to earlier GCC/libgomp runs.
 
@@ -183,7 +187,11 @@ repeated configuration lines.
 
 DRB095 is included in the clone at:
 
-`mcp_server_validation/.workspaces/openmp_correctness_repair/DRB095-doall2-taskloop-orig-yes/`
+`mcp_server_validation/.workspaces/openmp_data_race_repair/Y2_missing_data_sharing_clauses/DRB095-doall2-taskloop-orig-yes/`
+
+Correctness tasks are grouped by DataRaceBench root-cause label; see
+[TASKS.md](TASKS.md#openmp-correctness-repair). Run directory names are unchanged
+(`<timestamp>_openmp_data_race_repair_<task>`).
 
 From this directory, list available task names and run only this case:
 
@@ -281,7 +289,7 @@ the unmodified source to pass `make test`.
 One invocation produces:
 
 ```text
-runs/<timestamp>_openmp_correctness_repair_DRB095-doall2-taskloop-orig-yes/
+runs/<timestamp>_openmp_data_race_repair_DRB095-doall2-taskloop-orig-yes/
   result.json
   direct/{workspace,evaluation_workspace,evaluation.json,events.jsonl,patch.diff,result.json}
   full_discopop/{...}
@@ -502,7 +510,7 @@ task/control name and captured output. All temporary build/run files are removed
 
 ### Correctness-repair tasks: reference preservation
 
-All 15 race-repair tasks now use a hidden `tests/performance.json` specification
+All 19 race-repair tasks now use a hidden `tests/performance.json` specification
 and the shared performance test. It runs only after the correctness oracle
 passes. The test builds the candidate and official race-free reference with
 the same Clang `-O2 -fopenmp=libomp` flags, without ThreadSanitizer. It warms up both

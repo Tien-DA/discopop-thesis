@@ -41,6 +41,7 @@ from mcp_server.tools.core import (
     assess_parallel_region,
     evaluate_parallel_performance,
     gather_data,
+    get_loop_dependencies,
     manage_patches,
     prepare_project_analysis,
     run_auto_tuning,
@@ -129,13 +130,16 @@ _SERVER_INSTRUCTIONS = (
     "Use tools instead of reading .discopop files directly. First establish whether a failure depends on worker "
     "count, then assess the implicated region before changing it, and validate the repair afterwards. Measure "
     "scaling only after behavior is stable. Prepare and gather data when dynamic dependency or tuning evidence is "
-    "needed. Each workflow tool returns the next useful decision; use the low-level profile only to investigate an "
+    "needed. gather_data lists DiscoPoP's suggestions with their pattern data; get_loop_dependencies shows the "
+    "profiled dependencies of one loop and why it was or was not suggested. Each workflow tool returns the next "
+    "useful decision; use the low-level profile only to investigate an "
     "unresolved result. Keep requests bounded and use the least expensive applicable workflow."
 )
 
 _ALL_TOOLS = [
     prepare_project_analysis,
     gather_data,
+    get_loop_dependencies,
     triage_parallel_failure,
     assess_parallel_region,
     validate_parallel_behavior,
@@ -158,6 +162,7 @@ _SETUP_TOOLS = [prepare_project_analysis]
 _DEFAULT_TOOLS = [
     prepare_project_analysis,
     gather_data,
+    get_loop_dependencies,
     triage_parallel_failure,
     assess_parallel_region,
     validate_parallel_behavior,

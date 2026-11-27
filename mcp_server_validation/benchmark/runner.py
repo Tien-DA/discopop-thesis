@@ -100,6 +100,7 @@ class BenchmarkRunner:
     def _case_output_root(
         self,
         case: BenchmarkCase,
+        output_root: Path,
     ) -> Path:
         """
         Create a unique output directory for one benchmark case.
@@ -110,16 +111,32 @@ class BenchmarkRunner:
         )
 
         return (
-            self.output_root
+            output_root
             / f"{timestamp}_{case.repository}_{case.name}"
         )
 
     def run_case(
         self,
         case: BenchmarkCase,
+        output_root: Path | None = None,
     ) -> dict[str, Any]:
+        """
+        Run one benchmark case.
 
-        case_output = self._case_output_root(case)
+        Parameters
+        ----------
+        case:
+            The benchmark case to run.
+
+        output_root:
+            Directory in which this case's result folder is created.
+            Defaults to the runner's ``output_root``.
+        """
+
+        case_output = self._case_output_root(
+            case,
+            output_root if output_root is not None else self.output_root,
+        )
 
         case_output.mkdir(
             parents=True,
@@ -1357,6 +1374,7 @@ unavailable to you. Make the smallest necessary source change, then run
             "language": case.language,
             "validator": case.validator,
             "performance_command": case.performance_command,
+            "category": getattr(case, "category", ""),
         }
         # Keep this runner compatible with case definitions created before
         # profiling_timeout_seconds was introduced.

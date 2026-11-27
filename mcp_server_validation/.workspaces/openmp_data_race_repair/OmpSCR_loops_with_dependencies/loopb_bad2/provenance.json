@@ -1,0 +1,15 @@
+{
+  "suite": "OmpSCR",
+  "version": "2.0",
+  "upstream_url": "https://sourceforge.net/projects/ompscr/files/OmpSCR/OmpSCR%20Full%20Distribution%20v2.0/OmpSCR_v2.0.tar.gz/download",
+  "source": "applications/c_LoopsWithDependencies/c_loopB.badSolution2.c",
+  "reference": "applications/c_LoopsWithDependencies/c_loopB.pipelineSolution.c",
+  "debug_output": "applications/c_LoopsWithDependencies/debug_V.c",
+  "ground_truth": "race-positive (upstream: 'Result: SEQUENTIAL CODE and NON-CORRECT!!!'; the ordered clause has no ordered region, so the forward dependency races)",
+  "reference_ground_truth": "race-free official pipeline solution",
+  "modifications": [
+    "Program sources re-encoded from Latin-1 to UTF-8 (author names in comments only).",
+    "Support files (common/, include/, LICENSE) taken from OmpSCR v2.0.1, which adds an include guard and a (void) prototype to wtime.h.",
+    "Loop bounds of the editable source changed from 'for (i=0; i<totalSize-1; i++)' to 'for (i=1; i<totalSize; i++)', the range the official pipeline solution updates. Upstream reads V[-1] at i=0 (out of bounds) and skips the last element, so no race-free repair that keeps the upstream loop could match the official solution's output. With the aligned bounds, the sequential semantics of the source equal the pipeline solution's output for 1, 2 and 4 workers."
+  ]
+}

@@ -12,25 +12,29 @@ from mcp.types import TextContent, Tool, ToolAnnotations
 
 from mcp_server.tools.common.analysis_support import functions, lines, relative, symbol_matches
 from mcp_server.tools.common.helpers import ToolContext
+from mcp_server.tools.common.suggestions import list_suggestions
 from mcp_server.tools.low_level import diagnose_parallel_correctness
 
 logger = logging.getLogger("discopop-mcp")
 _FOR_VAR = re.compile(r"for\s*\([^;]*?\b([A-Za-z_]\w*)\s*=")
 _REDUCTION = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\+=|-=|\*=|/=|\+\+|--)")
+MAX_CANDIDATES = 15
 _WRITE = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]+\])?\s*(?:=|\+=|-=|\*=|/=|\+\+|--)")
 
 TOOL = Tool(
     name="assess_parallel_region",
     annotations=ToolAnnotations(readOnlyHint=True),
     description=(
-        "Assess whether one OpenMP region is safe and what data-sharing repair it needs. Returns a bounded "
-        "verdict, ranked hazards, and candidate private/reduction/atomic actions instead of raw dependencies."
+        "Assess whether one OpenMP region is safe and what data-sharing repair it needs, for a region given by "
+        "file_path with start_line/end_line or by symbol. Without a region it returns candidate regions to choose "
+        "from (suggestions from gather_data, then functions). Returns a bounded verdict, ranked hazards, and "
+        "candidate private/reduction/atomic actions instead of raw dependencies."
     ),
     inputSchema={
         "type": "object",
         "properties": {
             "project_path": {"type": "string", "description": "Absolute project root."},
-            "file_path": {"type": "string", "description": "Source file, absolute or project-relative."},
+            "file_path": {"type": "string", "description": "Source file, absolute or project-relative. Alone, lists candidate regions in it."},
             "start_line": {"type": "integer", "description": "First region line, inclusive."},
             "end_line": {"type": "integer", "description": "Last region line, inclusive."},
             "symbol": {"type": "string", "description": "Function name; use instead of line bounds when appropriate."},
@@ -67,12 +71,66 @@ def _region(project_path: str, arguments: dict[str, Any]) -> Optional[Tuple[Path
     return None
 
 
+def _candidate_regions(project_path: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Regions that can be assessed next, narrowed to file_path or symbol when given.
+
+    Suggestions from gather_data come first because they name a pragma and a line;
+    functions of the file follow so a region can be chosen without a line number.
+    """
+    file_arg = str(arguments.get("file_path", "")).strip()
+    symbol = str(arguments.get("symbol", "")).strip()
+    root = Path(project_path).resolve()
+    target: Optional[Path] = None
+    if file_arg:
+        candidate = Path(file_arg)
+        target = (candidate if candidate.is_absolute() else root / candidate).resolve()
+
+    suggestions = [
+        item
+        for item in list_suggestions(project_path)
+        if target is None or (item.get("file") and (root / str(item["file"])).resolve() == target)
+    ]
+    functions_in_scope = [
+        item
+        for item in functions(project_path)
+        if (target is None or item.file == target) and (not symbol or symbol_matches(item.name, symbol))
+    ]
+    candidates: list[dict[str, Any]] = [
+        {"kind": "suggestion", "id": item["id"], "file": item["file"], "line": item["line"], "pragma": item["pragma"]}
+        for item in suggestions[:MAX_CANDIDATES]
+    ]
+    remaining = MAX_CANDIDATES - len(candidates)
+    candidates += [
+        {
+            "kind": "function",
+            "symbol": item.name,
+            "file": relative(project_path, item.file),
+            "lines": [item.start, item.end],
+        }
+        for item in functions_in_scope[: max(remaining, 0)]
+    ]
+    if symbol and not functions_in_scope:
+        message = f"No project function matches symbol '{symbol}'."
+    else:
+        message = "Pass file_path with start_line (and end_line) or symbol to choose one of these regions."
+    return {
+        "status": "needs_region",
+        "message": message,
+        "candidates": candidates,
+        "next_action": "Call assess_parallel_region again with one candidate's file_path and lines, or with its symbol.",
+    }
+
+
 def handle(arguments: dict[str, Any], ctx: ToolContext) -> list[TextContent]:
     project_path = str(arguments.get("project_path", ""))
     try:
         selected = _region(project_path, arguments)
         if selected is None:
-            return ctx.error("Provide file_path with start_line, or a symbol matching one project function.", project_path, "assess_parallel_region")
+            # No bounded region yet: answer with the regions the agent can choose from
+            # instead of an error, so one more call is enough to get a region to assess.
+            result = _candidate_regions(project_path, arguments)
+            ctx.log_response("assess_parallel_region", result)
+            return [TextContent(type="text", text=json.dumps(result))]
         path, start, end = selected
         content = lines(path)
         if not content or start < 1 or end < start or end > len(content):

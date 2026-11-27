@@ -65,7 +65,7 @@ class PerformanceRepairTests(unittest.TestCase):
                 "\"performance_point\":1,\"comparisons\":[]}'"
             )
             base = dict(
-                index=1, repository="openmp_correctness_repair",
+                index=1, repository="openmp_data_race_repair",
                 name="synthetic", workspace=workspace, task="repair",
                 build_command="true", profiling_command=None,
                 performance_command=command,
@@ -95,11 +95,30 @@ class PerformanceRepairTests(unittest.TestCase):
 
 # These are integration tests: on Linux, execute the real hidden oracle against
 # its known race-free reference in an isolated copy.
-TASK_ROOT = Path(__file__).resolve().parents[1] / ".workspaces/openmp_correctness_repair"
+TASK_ROOT = Path(__file__).resolve().parents[1] / ".workspaces/openmp_data_race_repair"
+# Tasks are grouped one level deeper by root cause, e.g.
+# Y3_missing_synchronization/DRB106-taskwaitmissing-orig-yes.
+TASK_GLOB = "*/*/"
 
 
 def correctness_tasks():
-    return sorted(path.parent for path in TASK_ROOT.glob("*/benchmark.json"))
+    return sorted(path.parent for path in TASK_ROOT.glob(TASK_GLOB + "benchmark.json"))
+
+
+def task_dir(task_name):
+    return next(path for path in correctness_tasks() if path.name == task_name)
+
+
+def is_ompscr(task):
+    return json.loads((task / "provenance.json").read_text()).get("suite") == "OmpSCR"
+
+
+def ompscr_run_args(task):
+    # OmpSCR programs take <size> <numiter>; the oracle passes task.mk's RUN_ARGS.
+    for line in (task / "task.mk").read_text().splitlines():
+        if line.startswith("RUN_ARGS"):
+            return line.split("=", 1)[1].split()
+    raise ValueError(f"{task.name}: task.mk has no RUN_ARGS")
 
 
 def prepare_reference(task, workspace):
@@ -108,9 +127,10 @@ def prepare_reference(task, workspace):
         ignore=shutil.ignore_patterns("build", ".discopop", ".git", "__pycache__"),
     )
     references = list((task / "tests/reference").glob("DRB*.c"))
-    if task.name == "loopb_bad2":
-        reference = task / "tests/reference/c_loopB.pipelineSolution.c"
-        candidate = workspace / "src/c_loopB.badSolution2.c"
+    if is_ompscr(task):
+        spec = json.loads((task / "tests/performance.json").read_text())
+        reference = task / spec["reference"]
+        candidate = workspace / spec["candidate"]
     else:
         if len(references) != 1:
             raise ValueError(f"{task.name}: expected exactly one DRB reference")
@@ -398,18 +418,31 @@ class ReferenceDiagnosticTests(unittest.TestCase):
             self.assertIn("TIMEOUT", output.getvalue())
 
 
+class TsanRepeatTests(unittest.TestCase):
+    def test_every_oracle_fails_closed_without_repeat_count(self):
+        # A missing REPAIR_TSAN_RUNS must abort the oracle, not skip its race runs.
+        for task in correctness_tasks():
+            with self.subTest(task=task.name):
+                script = (task / "tests/test_race.sh").read_text()
+                self.assertIn("${REPAIR_TSAN_RUNS:?", script)
+                self.assertNotIn("REPAIR_TSAN_RUNS:-", script)
+
+    def test_helper_sets_fixed_repeat_count(self):
+        helper = Path(__file__).resolve().parents[1] / "benchmark/validation/archer.sh"
+        self.assertRegex(helper.read_text(), r"(?m)^REPAIR_TSAN_RUNS=[1-9][0-9]*$")
+
+
 class ReferenceExpectedTests(unittest.TestCase):
     def test_expected_numbers_cannot_match_longer_numbers(self):
         import contextlib
         import io
 
-        invalid = {"DRB013": "error = 510\n", "DRB109": "x=1000\n",
-                   "DRB106": "Fib(10)=550\n"}
+        invalid = {"DRB109": "x=1000\n", "DRB106": "Fib(10)=550\n"}
         with contextlib.redirect_stdout(io.StringIO()):
             for prefix, output in invalid.items():
-                expected = next(TASK_ROOT.glob(prefix + "*/tests/expected.out"))
+                expected = next(TASK_ROOT.glob("*/" + prefix + "*/tests/expected.out"))
                 self.assertEqual(check_reference_expected(output, expected, 2)["status"], "FAIL")
-            fib = next(TASK_ROOT.glob("DRB106*/tests/expected.out"))
+            fib = next(TASK_ROOT.glob("*/DRB106*/tests/expected.out"))
             self.assertEqual(check_reference_expected(
                 "Fib(10)=55 (correct answer should be 55)\n", fib, 2,
             )["status"], "PASS")
@@ -419,13 +452,12 @@ class ReferenceExpectedTests(unittest.TestCase):
         import io
 
         examples = {
-            "DRB013": ("error = 51\n", "error = 50\n"),
             "DRB027": ("i=2\n", "i=1\n"),
             "DRB106": ("Fib(10)=55\n", "Fib(10)=54\n"),
             "DRB109": ("x=100\n", "x=99\n"),
             "DRB119": ("2\n", "1\n"),
         }
-        files = list(TASK_ROOT.glob("*/tests/expected.out"))
+        files = list(TASK_ROOT.glob(TASK_GLOB + "tests/expected.out"))
         self.assertEqual(len(files), len(examples))
         with contextlib.redirect_stdout(io.StringIO()):
             for expected in files:
@@ -467,7 +499,7 @@ class ReferenceExpectedTests(unittest.TestCase):
 class ReferencePreparationTests(unittest.TestCase):
     def test_prepare_all_references_without_changing_oracles(self):
         tasks = correctness_tasks()
-        self.assertEqual(len(tasks), 15)
+        self.assertEqual(len(tasks), 19)
         with tempfile.TemporaryDirectory() as temporary:
             for task in tasks:
                 with self.subTest(task=task.name):
@@ -557,7 +589,7 @@ class OracleOutputRoutingTests(unittest.TestCase):
         # Run the actual Makefile/test_race.sh on every platform. Only compiler
         # and Archer setup are stubbed; this tests output routing, not C or TSan.
         outputs = {
-            "DRB013": "error = 51\n", "DRB027": "i=2\n",
+            "DRB027": "i=2\n",
             "DRB106": "Fib(10)=55 (correct answer should be 55)\n",
             "DRB109": "x=100\n", "DRB119": "2\n",
         }
@@ -609,12 +641,13 @@ class OracleOutputRoutingTests(unittest.TestCase):
                         (workspace / "tests/archer.sh").write_text(
                             'compiler="$CC"\nrepair_openmp_flags=(-fopenmp=libomp)\n'
                             "REPAIR_TSAN_OPTIONS='halt_on_error=1 exitcode=66'\n"
+                            "REPAIR_TSAN_RUNS=2\n"
                         )
                         env = {**os.environ, "CC": str(compiler),
                                "COMPILER": str(compiler),
                                "PATH": str(root) + os.pathsep + os.environ["PATH"],
                                "FAKE_OUTPUT": outputs.get(task.name[:6], "same result\n")}
-                        if task.name == "loopb_bad2":
+                        if is_ompscr(task):
                             env["FAKE_VECTOR"] = "1"
                         if mode == "wrong":
                             env["FAKE_CANDIDATE"] = "wrong result\n"
@@ -639,16 +672,16 @@ class OracleOutputRoutingTests(unittest.TestCase):
                         elif mode == "wrong":
                             self.assertIn("expected behavior" if has_expected else "differs", result.stderr)
                         else:
-                            self.assertTrue("data race" in result.stderr or task.name == "loopb_bad2")
+                            self.assertTrue("data race" in result.stderr or is_ompscr(task))
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Requires Linux Clang/libomp/Archer/TSan")
 class ReferenceOracleTests(unittest.TestCase):
     def test_all_correctness_oracles_accept_their_reference(self):
         tasks = correctness_tasks()
-        self.assertEqual(len(tasks), 15)
+        self.assertEqual(len(tasks), 19)
         results = []
-        print("\nReference validation: 15 tasks; output shown below.", flush=True)
+        print("\nReference validation: 19 tasks; output shown below.", flush=True)
         print("Controls set OMP_NUM_THREADS; source num_threads clauses may override it.",
               flush=True)
         for position, task in enumerate(tasks, 1):
@@ -672,7 +705,7 @@ class ReferenceOracleTests(unittest.TestCase):
                     if not expected_file.exists():
                         print("  Reference vs expected.out: N/A (no expected.out)", flush=True)
                     if entry["build"]["returncode"] == 0:
-                        args = ["1000", "20"] if task.name == "loopb_bad2" else []
+                        args = ompscr_run_args(task) if is_ompscr(task) else []
                         for workers in (1, 2, 4):
                             entry["controls"].append(run_stage(
                                 f"Control OMP_NUM_THREADS={workers}",
@@ -736,7 +769,7 @@ class RacyOriginalRejectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary) / task_name
             # copytree dereferences the task's archer.sh symlink into a real file.
-            shutil.copytree(TASK_ROOT / task_name, workspace)
+            shutil.copytree(task_dir(task_name), workspace)
             for _ in range(self.ATTEMPTS):
                 shutil.rmtree(workspace / "build", ignore_errors=True)
                 result = subprocess.run(

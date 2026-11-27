@@ -56,14 +56,15 @@ class TestToolSets(unittest.TestCase):
         self.assertEqual(DiscoPopMCPServer().tool_set, DEFAULT_TOOL_SET)
         self.assertLess(len(names), len(self.__names("all")))
         self.assertEqual(names, {
-            "prepare_project_analysis", "gather_data", "triage_parallel_failure", "assess_parallel_region",
+            "prepare_project_analysis", "gather_data", "get_loop_dependencies", "triage_parallel_failure",
+            "assess_parallel_region",
             "validate_parallel_behavior", "evaluate_parallel_performance", "run_auto_tuning", "manage_patches",
         })
 
     def test_all_set_adds_only_low_level_diagnostic_primitives(self) -> None:
         names = self.__names("all")
         self.assertTrue({"compare_threaded_executions", "diagnose_parallel_correctness", "trace_symbol_slice"} <= names)
-        self.assertEqual(len(names), 11)
+        self.assertEqual(len(names), 12)
 
     def test_the_analysis_set_leaves_out_the_project_setup_tools(self) -> None:
         names = self.__names("analysis")
@@ -71,6 +72,7 @@ class TestToolSets(unittest.TestCase):
         # everything the analysis route needs is still there
         for expected in (
             "gather_data",
+            "get_loop_dependencies",
             "run_auto_tuning",
             "manage_patches",
             "triage_parallel_failure",

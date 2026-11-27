@@ -17,3 +17,6 @@ class BenchmarkCase:
     validator: Optional[str] = None
     performance_command: Optional[str] = None
     profiling_timeout_seconds: Optional[int] = None
+    # Grouping folder between the task family and the task, e.g.
+    # "Y3_missing_synchronization" (DataRaceBench root-cause label).
+    category: str = ""

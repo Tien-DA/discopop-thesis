@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,11 @@ class BatchBenchmarkRunner:
     def run_all(self, cases: list[BenchmarkCase]) -> None:
         all_results: list[tuple[BenchmarkCase, dict[str, Any]]] = []
 
+        # Put every task of this batch into one folder, e.g. runs/20261119_230945_all/.
+        batch_output = self.runner.output_root / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_all"
+        batch_output.mkdir(parents=True, exist_ok=True)
+        print(f"Batch output: {batch_output}")
+
         for position, case in enumerate(cases, start=1):
             print()
             print("=" * 100)
@@ -28,7 +34,7 @@ class BatchBenchmarkRunner:
             # Suppress its detailed per-mode logs for batch execution only.
             with Path(os.devnull).open("w", encoding="utf-8") as devnull:
                 with redirect_stdout(devnull):
-                    results = self.runner.run_case(case)
+                    results = self.runner.run_case(case, output_root=batch_output)
 
             all_results.append((case, results))
             self._print_results(results)

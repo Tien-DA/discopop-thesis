@@ -257,6 +257,13 @@ class ToolContext:
             from discopop_library.PathManagement.PathManagement import load_file_mapping
 
             mapping = load_file_mapping(str(fmap_path))
+            # load_file_mapping drops paths that do not exist. They do not when
+            # .discopop was copied from another workspace (prepared_mcp), and callers
+            # can still map such a path into this project by its suffix, so keep them.
+            for raw in fmap_path.read_text(errors="replace").splitlines():
+                file_id, _, path_text = raw.partition("\t")
+                if file_id.strip().isdigit() and path_text.strip():
+                    mapping.setdefault(int(file_id), Path(path_text.strip()))
             self._file_mapping_cache[project_path] = (mapping, current_mtime)
             logger.info(f"Loaded FileMapping for {project_path} into cache")
             return mapping

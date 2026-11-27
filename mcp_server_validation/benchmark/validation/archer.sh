@@ -38,6 +38,9 @@ export OMP_TOOL_VERBOSE_INIT=disabled
 export ARCHER_OPTIONS='enable=1 verbose=0 ignore_serial=0'
 export OMP_DYNAMIC=FALSE
 export OMP_THREAD_LIMIT=64
+# A race is only reported when the racing accesses interleave in that run, so
+# every multi-worker oracle run is repeated; any single race report rejects.
+REPAIR_TSAN_RUNS=5
 
 mkdir -p build
 cat > build/archer-good.c <<'EOF'

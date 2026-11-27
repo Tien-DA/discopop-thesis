@@ -174,7 +174,8 @@ class TestGatherDataRestoresThePlainBuild(unittest.TestCase):
         arguments = {"project_path": self.project_path, "config_name": CONFIG_NAME, "force": True}
         arguments.update(extra)
         response = gather_data.handle(arguments, self.ctx)
-        return json.loads(response[0].text)
+        data: dict[str, Any] = json.loads(response[0].text)
+        return data
 
     def test_the_last_build_is_a_plain_one(self) -> None:
         result = self.__handle()
@@ -269,3 +270,23 @@ class TestInstrumentationSkip(unittest.TestCase):
         result = self.__instrument()
         self.assertEqual(result["status"], "skipped")
         self.assertEqual(self.compiled, 0)
+
+
+class TestFailureCause(unittest.TestCase):
+    """A failed step names its cause from stderr instead of pointing at the JSON."""
+
+    def test_prefers_error_lines(self) -> None:
+        stderr = "compiling\nsrc/a.cpp:3: error: expected ';'\nlink step ok\n"
+        cause = gather_data._failure_cause(stderr)
+        self.assertEqual(cause, "src/a.cpp:3: error: expected ';'")
+
+    def test_falls_back_to_first_lines(self) -> None:
+        self.assertEqual(gather_data._failure_cause("line one\nline two"), "line one | line two")
+
+    def test_empty_stderr_gives_no_cause(self) -> None:
+        self.assertIsNone(gather_data._failure_cause(""))
+        self.assertIsNone(gather_data._failure_cause(None))
+
+    def test_with_cause_appends_cause(self) -> None:
+        message = gather_data._with_cause("Profiling failed.", {"stderr": "fatal: boom"})
+        self.assertEqual(message, "Profiling failed. Cause: fatal: boom")
