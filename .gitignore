@@ -194,3 +194,5 @@ callback_benchmark_results.json
 callback_benchmark_summary.md
 callback_breakdown_results.json
 callback_breakdown_summary.md
+# mcp_server_validation/.workspaces
+mcp_server_validation/runs
