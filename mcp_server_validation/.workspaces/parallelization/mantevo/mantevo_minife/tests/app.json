@@ -14,7 +14,8 @@
     "-DMINIFE_SCALAR=double",
     "-DMINIFE_LOCAL_ORDINAL=int",
     "-DMINIFE_GLOBAL_ORDINAL=int",
-    "-DMINIFE_CSR_MATRIX"
+    "-DMINIFE_CSR_MATRIX",
+    "-D_GLIBCXX_NO_ASSERTIONS"
   ],
   "args": [
     "nx={nx}",

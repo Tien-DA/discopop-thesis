@@ -516,8 +516,13 @@ class AppValidationTests(OracleTests):
         require_toolchain("c++")
         require_toolchain("cc")
 
-    def test_catalog_covers_every_app_task(self):
-        actual = {path.name for path in all_tasks() if (path / "tests/app.json").is_file()}
+    def test_every_task_has_a_specification_and_a_control_class(self):
+        # Every task is driven by tests/app.json; tasks outside the families with their
+        # own control classes (PolyBench, Hotspot, LUD, HPCCG, miniMD) need an APP_TASKS entry.
+        tasks = all_tasks()
+        self.assertEqual([path.name for path in tasks if not (path / "tests/app.json").is_file()], [])
+        own = {"rodinia_hotspot", "rodinia_lud", "mantevo_hpccg", "mantevo_minimd"}
+        actual = {path.name for path in tasks if not path.name.startswith("polybench_") and path.name not in own}
         self.assertEqual(actual, set(APP_TASKS))
 
 

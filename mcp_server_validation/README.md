@@ -438,6 +438,28 @@ before comparing modes. The procedure follows the warmup/repetition principles i
 [Google Benchmark](https://google.github.io/benchmark/user_guide.html) and noise
 controls discussed by [LLVM](https://llvm.org/docs/Benchmarking.html).
 
+### DiscoPoP on every task
+
+`tests/test_discopop.py` runs the step of `full_discopop` (and thereby the data
+`prepared_mcp` copies) on every task without an agent: the task is copied as the
+runner copies it, `DiscoPoPRunner` builds it with the instrumenting compiler, runs its
+`profiling_command` and the explorer, and the test checks the files `prepared_mcp`
+requires and the explorer results the MCP tools read. Run it after updating DiscoPoP
+or adding a task, so a crash, timeout or incomplete analysis is found before a
+benchmark run:
+
+```bash
+../venv/bin/python -B tests/test_discopop.py -v              # all tasks
+../venv/bin/python -B tests/test_discopop.py -v -k rodinia_nw # one task
+```
+
+`DISCOPOP_TEST_TIMEOUT` (default 600 s) bounds each step. The test also fails when the
+instrumented profiling run exits non-zero: the runner then continues and reports
+success, but the profile is incomplete. Failures outside this repository's control are
+listed in `KNOWN_FAILURES` and reported as expected failures: miniMD (the upstream C++
+wrapper runs the AST export also for `-E` calls) and DRB195 (the unrepaired program
+aborts with a double free at exit, before DiscoPoP writes its dependencies).
+
 ### Self-checking parallelization correctness oracles
 
 `tests/test_parallel_validation.py` exercises the existing task oracles in
