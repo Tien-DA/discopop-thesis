@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_nw_openmp",
+  "task": "Parallelize the Rodinia Needleman-Wunsch sequence-alignment application with OpenMP. The serial baseline fills the score matrix block by block; every block depends on its upper, left and upper-left neighbours. Preserve the alignment score and the traceback in result.txt exactly and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/needle 512 10 4",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

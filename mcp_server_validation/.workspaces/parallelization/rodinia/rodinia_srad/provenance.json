@@ -1,0 +1,15 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": [
+    "openmp/srad/srad_v2/srad.cpp"
+  ],
+  "reference": "tests/reference holds the upstream OpenMP implementation (packaging changes below apply to both trees).",
+  "packaging_changes": [
+    "The serial baseline in src is the upstream OpenMP program without `#define OPEN`, its OpenMP directives and the omp.h include.",
+    "Builds use the upstream -DOUTPUT switch so the final image is printed; without it the program prints no result."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}

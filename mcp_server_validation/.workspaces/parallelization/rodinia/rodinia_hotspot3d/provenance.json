@@ -1,0 +1,16 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": [
+    "openmp/hotspot3D/3D.c"
+  ],
+  "reference": "tests/reference holds the upstream OpenMP implementation (packaging changes below apply to both trees).",
+  "packaging_changes": [
+    "The serial baseline in src is the upstream OpenMP program without its OpenMP directives and without the `omp master` print of the thread count (omp_get_num_threads).",
+    "The reference adds `#include <omp.h>`, which upstream omits and current compilers require.",
+    "The Rodinia data files are not part of the mirror. Power and temperature inputs are generated with fixed seeds (uniform power in [0, 0.004], temperature in [320, 340]); input/ holds the 64x64x8 inputs used for profiling."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}

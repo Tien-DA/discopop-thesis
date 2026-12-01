@@ -1,0 +1,75 @@
+{
+  "language": "c++",
+  "compiler": [
+    "MPICXX",
+    "mpicxx"
+  ],
+  "reference": "parallel",
+  "two_pass": true,
+  "sources": [
+    "ljs.cpp",
+    "input.cpp",
+    "integrate.cpp",
+    "atom.cpp",
+    "force_lj.cpp",
+    "neighbor.cpp",
+    "thermo.cpp",
+    "comm.cpp",
+    "timer.cpp",
+    "output.cpp",
+    "setup.cpp",
+    "force_eam.cpp"
+  ],
+  "flags": [
+    "-DMPICH_IGNORE_CXX_SEEK",
+    "-DDEVICE=1",
+    "-DUSE_SIMD",
+    "-DNOCHUNK",
+    "-mavx"
+  ],
+  "args": [
+    "mpirun",
+    "-np",
+    "1",
+    "{exe}",
+    "-i",
+    "{trusted}/in.lj.miniMD",
+    "-n",
+    "{iterations}",
+    "-t",
+    "{workers}",
+    "-o",
+    "1",
+    "--yaml_screen"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "compare": {
+    "mode": "values",
+    "rel_tol": 1e-07,
+    "abs_tol": 1e-07,
+    "section": "timestep",
+    "required": [
+      "(?i)minimd",
+      "^thermodynamic_output:",
+      "^\\s*threads:\\s*{workers}\\s*$"
+    ],
+    "forbidden": [
+      "^\\s*threads:(?!\\s*{workers}\\s*$)"
+    ],
+    "patterns": [
+      "^\\s*(timestep):\\s*(\\d+)\\s*$",
+      "^\\s*(T\\*|U\\*|P\\*|Conservation):\\s*(\\S+)\\s*$"
+    ]
+  },
+  "kernel": {
+    "file": "force_lj.cpp",
+    "functions": "compute_(?:original|halfneigh|halfneigh_threaded|fullneigh)"
+  },
+  "validation_cases": [
+    {
+      "iterations": 10
+    }
+  ]
+}

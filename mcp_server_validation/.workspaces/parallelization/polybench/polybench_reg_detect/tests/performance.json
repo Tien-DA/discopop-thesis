@@ -1,9 +1,8 @@
 {
-  "kind": "polybench",
-  "source": "reg_detect.c",
-  "header": "reg_detect.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "NITER": 100,
       "LENGTH": 50,
       "MAXGRID": 6
@@ -11,28 +10,32 @@
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NITER": 200,
         "LENGTH": 100,
         "MAXGRID": 12
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NITER": 400,
         "LENGTH": 200,
         "MAXGRID": 24
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NITER": 800,
         "LENGTH": 400,
         "MAXGRID": 48
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NITER": 1600,
         "LENGTH": 800,
         "MAXGRID": 96

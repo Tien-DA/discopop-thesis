@@ -1,5 +1,5 @@
 {
-  "kind": "lud",
+  "kind": "app",
   "small_workload": {
     "size": 256
   },

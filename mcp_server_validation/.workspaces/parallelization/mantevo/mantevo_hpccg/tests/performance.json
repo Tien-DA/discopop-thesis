@@ -1,17 +1,25 @@
 {
-  "kind": "hpccg",
+  "kind": "app",
   "small_workload": {
-    "dims": [20, 20, 20]
+    "nx": 20,
+    "ny": 20,
+    "nz": 20
   },
   "calibration_workloads": [
     {
-      "dims": [40, 40, 40]
+      "nx": 40,
+      "ny": 40,
+      "nz": 40
     },
     {
-      "dims": [64, 64, 64]
+      "nx": 64,
+      "ny": 64,
+      "nz": 64
     },
     {
-      "dims": [80, 80, 80]
+      "nx": 80,
+      "ny": 80,
+      "nz": 80
     }
   ]
 }

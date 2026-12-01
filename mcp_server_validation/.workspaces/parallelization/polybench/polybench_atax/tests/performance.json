@@ -1,28 +1,30 @@
 {
-  "kind": "polybench",
-  "source": "atax.c",
-  "header": "atax.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "NX": 500,
       "NY": 500
     }
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NX": 1000,
         "NY": 1000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NX": 2000,
         "NY": 2000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NX": 4000,
         "NY": 4000
       }

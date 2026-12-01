@@ -1,0 +1,17 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "cols": 100000,
+    "rows": 100
+  },
+  "calibration_workloads": [
+    {
+      "cols": 100000,
+      "rows": 1000
+    },
+    {
+      "cols": 400000,
+      "rows": 1000
+    }
+  ]
+}

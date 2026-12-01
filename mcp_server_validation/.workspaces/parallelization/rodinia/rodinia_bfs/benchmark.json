@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_bfs_openmp",
+  "task": "Parallelize the Rodinia breadth-first search application with OpenMP. The serial baseline expands the graph level by level using frontier masks. Preserve the cost of every node written to result.txt exactly and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/bfs 4 input/graph4096.txt",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

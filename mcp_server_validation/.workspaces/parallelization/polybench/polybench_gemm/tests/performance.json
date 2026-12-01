@@ -1,9 +1,8 @@
 {
-  "kind": "polybench",
-  "source": "gemm.c",
-  "header": "gemm.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "NI": 60,
       "NJ": 70,
       "NK": 80
@@ -11,28 +10,32 @@
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 120,
         "NJ": 140,
         "NK": 160
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 240,
         "NJ": 280,
         "NK": 320
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 480,
         "NJ": 560,
         "NK": 640
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 960,
         "NJ": 1120,
         "NK": 1280

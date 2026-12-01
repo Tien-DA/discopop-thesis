@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-exec python3 "$root/tests/parallel_validation.py" polybench "$root"
+exec python3 "$root/tests/parallel_validation.py" app "$root"

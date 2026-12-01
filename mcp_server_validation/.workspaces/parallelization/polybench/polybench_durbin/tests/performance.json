@@ -1,25 +1,27 @@
 {
-  "kind": "polybench",
-  "source": "durbin.c",
-  "header": "durbin.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "N": 500
     }
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "N": 1000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "N": 2000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "N": 4000
       }
     }

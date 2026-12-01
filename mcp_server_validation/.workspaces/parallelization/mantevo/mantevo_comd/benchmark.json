@@ -1,0 +1,10 @@
+{
+  "name": "mantevo_comd_openmp",
+  "task": "Parallelize the Mantevo/ECP CoMD classical molecular-dynamics proxy application with OpenMP. The serial baseline computes Lennard-Jones forces over link cells (using Newton's third law), advances velocities and positions and redistributes atoms on one thread. Preserve the energy and temperature history within roundoff tolerance, lose no atoms, and keep genuine OpenMP parallel work.",
+  "language": "C",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/CoMD -x 6 -y 6 -z 6 -N 10 -n 5",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

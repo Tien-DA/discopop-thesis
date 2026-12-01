@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_pathfinder_openmp",
+  "task": "Parallelize the Rodinia PathFinder dynamic-programming application with OpenMP. Each row of the grid depends on the previous row; the serial baseline computes the minimum-cost path row by row on one thread. Preserve the printed first row and final path costs exactly and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/pathfinder 2000 100",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

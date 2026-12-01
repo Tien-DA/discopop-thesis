@@ -1,22 +1,23 @@
 {
-  "kind": "polybench",
-  "source": "dynprog.c",
-  "header": "dynprog.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "TSTEPS": 100,
       "LENGTH": 50
     }
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TSTEPS": 200,
         "LENGTH": 100
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TSTEPS": 400,
         "LENGTH": 200
       }

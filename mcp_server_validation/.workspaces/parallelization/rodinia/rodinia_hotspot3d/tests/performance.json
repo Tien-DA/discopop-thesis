@@ -1,0 +1,20 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "size": 64,
+    "layers": 8,
+    "iterations": 100
+  },
+  "calibration_workloads": [
+    {
+      "size": 256,
+      "layers": 8,
+      "iterations": 200
+    },
+    {
+      "size": 512,
+      "layers": 8,
+      "iterations": 100
+    }
+  ]
+}

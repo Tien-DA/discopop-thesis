@@ -1,0 +1,17 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "size": 512,
+    "iterations": 10
+  },
+  "calibration_workloads": [
+    {
+      "size": 1024,
+      "iterations": 100
+    },
+    {
+      "size": 1024,
+      "iterations": 400
+    }
+  ]
+}

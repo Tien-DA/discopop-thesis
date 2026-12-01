@@ -357,14 +357,17 @@ write only the JSON report to stdout; diagnostic output belongs on stderr.
 
 ### Parallelization tasks: controlled paired measurements
 
-All 34 parallelization tasks delegate to `benchmark/performance/performance_parallel.py`
-through `BENCHMARK_PARALLEL_PERFORMANCE_TOOL`, set by the evaluator. Their hidden
-`tests/performance.json` specifies sources and bounded workload candidates.
+All 42 parallelization tasks delegate to `benchmark/performance/performance_parallel.py`
+through `BENCHMARK_PARALLEL_PERFORMANCE_TOOL`, set by the evaluator. Every task is
+described by one hidden specification, `tests/app.json`, shared with the correctness
+oracle (see [TASKS.md](TASKS.md#task-specification-testsappjson)); its hidden
+`tests/performance.json` (`"kind": "app"`) only lists bounded workload candidates.
 The evaluator freshly compiles candidate and reference with the same compiler
-and `-O3`/OpenMP flags, bypassing candidate Makefiles, environment `CFLAGS`, and
-previous build artifacts. miniMD uses `MPICXX` (default `mpicxx`) and a fixed source
-list and compile flags. Source/header changes needed by the task are retained;
-PolyBench's support code, dimension header, and instrumentation come from the
+and `-O3`/OpenMP flags plus the specification's flags, bypassing candidate Makefiles,
+environment `CFLAGS`, and previous build artifacts. miniMD uses `MPICXX` (default
+`mpicxx`) and the two-pass preprocess/compile build of its upstream Makefile.
+Source/header changes needed by the task are retained; trusted support sources and
+headers (PolyBench's `polybench.c`, `polybench.h` and dimension header) come from the
 hidden reference. Actual compiler version, build commands, and workload dimensions
 are recorded in JSON.
 
@@ -383,9 +386,9 @@ against the reference at that workload. PolyBench streams the real formatted arr
 dump from stderr through Python SHA-256 and checks its byte count in separate
 validation binaries. This does not intercept `fprintf`, so glibc fortified stdio
 can operate normally. The dump is buffered and never retained in full in memory.
-Hotspot compares output
-file SHA-256 hashes; miniMD compares thermodynamic values with the existing
-`1e-7` tolerance. This supplements the task's original correctness gate. A failure
+Other tasks build separate validation binaries with their output switches and
+apply the comparison of their `tests/app.json` (exact for Hotspot and LUD, residual
+history for HPCCG, thermodynamic values within `1e-7` for miniMD). This supplements the task's original correctness gate. A failure
 makes the performance report unavailable, without rewriting correctness PASS.
 
 Every configuration gets two untimed process warmups. Fifteen paired rounds
@@ -400,7 +403,9 @@ not all bias or variation between machines and complete benchmark sessions.
 
 The three original comparisons remain: candidate 1 worker versus serial,
 candidate 4 workers versus serial, and candidate scaling from 1 to 4 workers.
-miniMD retains its four comparisons against its already-parallel upstream code.
+miniMD and the declarative Rodinia/Mantevo tasks, whose hidden reference is the
+upstream OpenMP implementation, report four comparisons: candidate versus reference
+with 1 and with 4 workers, reference scaling and candidate scaling from 1 to 4 workers.
 All tasks report `end_to_end_wall_time_seconds`, including process launch and
 OpenMP/MPI startup. PolyBench additionally reports `kernel_wall_time_seconds`
 using an evaluator-owned `CLOCK_MONOTONIC` timer around its instrumentation region,
@@ -437,18 +442,21 @@ controls discussed by [LLVM](https://llvm.org/docs/Benchmarking.html).
 
 `tests/test_parallel_validation.py` exercises the existing task oracles in
 temporary workspaces. It covers all 30 PolyBench kernels, Rodinia Hotspot, Rodinia
-LUD, Mantevo HPCCG, and miniMD, without an agent, DiscoPoP, or performance timing. The single file contains
+LUD, Mantevo HPCCG, miniMD and the eight declarative Rodinia/Mantevo tasks
+(`AppValidationTests`), without an agent, DiscoPoP, or performance timing. The single file contains
 the shared runner and family-specific controls; it does not modify task oracles,
 inputs, or reference fixtures.
 
-The 32 task entry points share `benchmark/validation/parallel_validation.py` through
+The 40 task entry points share `benchmark/validation/parallel_validation.py` through
 task-local `tests/parallel_validation.py` symlinks. Hidden-test workspace copies
 dereference these links, so each evaluation gets a standalone, evaluator-owned
 helper. Preserve the links or copy their target when transferring tasks.
 
 Each PolyBench task has an explicit dependency-aware OpenMP control derived from
 the hidden serial reference. Hotspot parallelizes independent grid chunks;
-miniMD uses the pristine upstream application as its positive control. After
+miniMD and the declarative Rodinia/Mantevo tasks use the pristine upstream
+OpenMP application as their positive control; the latter are also checked with
+their serial baseline and one output-changing mutation each. After
 acceptance, the suite checks serial candidates, consistently wrong numerical
 output, errors restricted to four threads, missing output, compilation failure,
 and runtime failure. PolyBench and Hotspot also reject unused and called empty
@@ -479,15 +487,19 @@ both thread counts, and a hanging PolyBench candidate. The hanging control uses
 a one-second execution limit, separate build limits, and a larger outer watchdog;
 it must return the oracle's timeout status (124), not exhaust the self-test limit.
 
-Each oracle first checks the unmodified candidate output at one and four workers
-against its trusted reference. miniMD builds its frozen reference in a temporary
-directory; `tests/reference/PROVENANCE.txt` identifies the baseline commit.
-Thermodynamic comparisons require timesteps 0 and 10 and all four named fields,
-finite values, and `abs(candidate-reference) <= 1e-7 + 1e-7 * abs(reference)`.
+All tasks share one oracle, `parallel_validation.py app <task>`, driven by the task's
+`tests/app.json`. It first builds candidate and trusted reference from source and
+checks the candidate output at one and four workers against the reference with one
+worker. miniMD's reference is its frozen upstream code;
+`tests/reference/PROVENANCE.txt` identifies the baseline commit. Its thermodynamic
+comparison requires the reference timesteps with all four named fields, finite
+values, `abs(candidate-reference) <= 1e-7 + 1e-7 * abs(reference)`, and the
+requested thread count in every `threads:` line.
 
 A separate diagnostic build records distinct OpenMP team workers executing
-nonempty innermost loops in `kernel_*` functions (PolyBench), `single_iteration`
-(Hotspot), and Lennard-Jones force computation functions (miniMD). At least one
+nonempty innermost loops in the kernel functions named by `kernel` in `app.json`,
+e.g. `kernel_*` (PolyBench), `single_iteration` (Hotspot), and the Lennard-Jones
+force computation functions (miniMD). At least one
 loop site must be executed by multiple workers in active parallel teams; the
 diagnostic output must also match the reference. Enclosing nests remain intact
 for `collapse(n)`. This uses compiler/OpenMP facilities already required by the

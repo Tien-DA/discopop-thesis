@@ -1,19 +1,5 @@
 {
-  "kind": "minimd",
-  "sources": [
-    "ljs.cpp",
-    "input.cpp",
-    "integrate.cpp",
-    "atom.cpp",
-    "force_lj.cpp",
-    "neighbor.cpp",
-    "thermo.cpp",
-    "comm.cpp",
-    "timer.cpp",
-    "output.cpp",
-    "setup.cpp",
-    "force_eam.cpp"
-  ],
+  "kind": "app",
   "small_workload": {
     "iterations": 10
   },

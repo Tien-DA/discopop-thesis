@@ -1,0 +1,14 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "nodes": 100000
+  },
+  "calibration_workloads": [
+    {
+      "nodes": 500000
+    },
+    {
+      "nodes": 1000000
+    }
+  ]
+}

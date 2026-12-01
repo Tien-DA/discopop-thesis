@@ -5,6 +5,7 @@ Run from mcp_server_validation (Linux recommended for full coverage):
     python3 -B tests/test_parallel_validation.py PolyBenchValidationTests -v
     python3 -B tests/test_parallel_validation.py HotspotValidationTests -v
     python3 -B tests/test_parallel_validation.py MiniMDValidationTests -v
+    python3 -B tests/test_parallel_validation.py AppValidationTests -v
     python3 -B tests/test_parallel_validation.py OracleGapTests -v
     python3 -B tests/test_parallel_validation.py OracleSupportTests -v
 
@@ -33,8 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmark.evaluator import BenchmarkEvaluator
 from benchmark.validation.parallel_validation import (
-    Statements, ValidationFailure, compare_thermo, instrument, parse_thermo,
-    require_parallel, run_bounded,
+    Statements, ValidationFailure, app_collect, app_compare, app_config, app_inputs,
+    instrument, require_parallel, run_bounded,
 )
 
 TASKS = Path(__file__).resolve().parents[1] / ".workspaces/parallelization"
@@ -302,6 +303,8 @@ class OracleTests(unittest.TestCase):
                 self.prepare_lud(root, variant)
             elif task == "mantevo_hpccg":
                 self.prepare_hpccg(root, variant)
+            elif task in APP_TASKS:
+                self.prepare_app(root, task, variant)
             else:
                 self.prepare_minimd(root, variant)
                 config = json.loads((root / "benchmark.json").read_text())
@@ -336,7 +339,7 @@ class OracleTests(unittest.TestCase):
                 self.assertIn("validation timeout", output, context)
             if task == "mantevo_minimd" and variant in {"wrong_output", "wrong_four_threads"}:
                 self.assertIn("output comparison:", output, context)
-                self.assertIn("miniMD reference mismatch", output, context)
+                self.assertIn("reference mismatch", output, context)
 
     @staticmethod
     def prepare_lud(root, variant):
@@ -366,6 +369,20 @@ class OracleTests(unittest.TestCase):
         elif variant != "serial":
             raise AssertionError(f"unknown HPCCG control: {variant}")
         kernel.write_text(text)
+
+    @staticmethod
+    def prepare_app(root, task, variant):
+        """The valid control is the trusted upstream OpenMP implementation itself."""
+        if variant == "serial":
+            return
+        shutil.rmtree(root / "src")
+        shutil.copytree(root / "tests/reference", root / "src")
+        if variant == "wrong_output":
+            relative, old, new = APP_TASKS[task]
+            path = root / "src" / relative
+            path.write_text(replace_once(path.read_text(), old, new))
+        elif variant != "valid":
+            raise AssertionError(f"unknown application control: {variant}")
 
     @staticmethod
     def prepare_minimd(root, variant):
@@ -478,6 +495,45 @@ class HPCCGValidationTests(OracleTests):
                 self.check("mantevo_hpccg", variant, reject=True)
 
 
+# Declarative Rodinia/Mantevo tasks (tests/app.json): one output-changing mutation of
+# the upstream OpenMP reference per task, used as the wrong_output control.
+APP_TASKS = {
+    "rodinia_pathfinder": ("pathfinder.cpp", "dst[n] = wall[t+1][n]+min;", "dst[n] = wall[t+1][n]+min+(n==7);"),
+    "rodinia_nw": ("needle.cpp", "penalty = atoi(argv[2]);", "penalty = atoi(argv[2]) + 1;"),
+    "rodinia_srad": ("srad.cpp", "J[k] = J[k] + 0.25*lambda*D;", "J[k] = J[k] + 0.26*lambda*D;"),
+    # Output uses %g (6 significant digits); a perturbed ambient term stays below that resolution.
+    "rodinia_hotspot3d": ("3D.c", "tOut_t[c] = cc * tIn_t[c]", "tOut_t[c] = 1.0001f * cc * tIn_t[c]"),
+    "rodinia_lavamd": ("main.c", "par_cpu.alpha = 0.5;", "par_cpu.alpha = 0.51;"),
+    "rodinia_bfs": ("bfs.cpp", "h_cost[source]=0;", "h_cost[source]=1;"),
+    "mantevo_comd": ("ljForce.c", "pot->epsilon = 0.167;", "pot->epsilon = 0.168;"),
+    "mantevo_minife": ("driver.hpp", "impose_dirichlet(1.0,", "impose_dirichlet(1.01,"),
+}
+
+
+class AppValidationTests(OracleTests):
+    @classmethod
+    def setUpClass(cls):
+        require_toolchain("c++")
+        require_toolchain("cc")
+
+    def test_catalog_covers_every_app_task(self):
+        actual = {path.name for path in all_tasks() if (path / "tests/app.json").is_file()}
+        self.assertEqual(actual, set(APP_TASKS))
+
+
+def app_test(task):
+    def test(self):
+        self.check(task, "valid")
+        for variant in ("serial", "wrong_output"):
+            with self.subTest(control=variant):
+                self.check(task, variant, reject=True)
+    return test
+
+
+for _task in APP_TASKS:
+    setattr(AppValidationTests, "test_" + _task, app_test(_task))
+
+
 class OracleGapTests(OracleTests):
     """Regression tests for independently identified oracle weaknesses."""
     def test_polybench_rejects_unused_parallel_region(self):
@@ -579,7 +635,7 @@ void kernel_example(void) { for (int i=0; i<8; ++i) { ; } }
 
     def test_copied_hidden_tests_have_a_standalone_helper(self):
         tasks = all_tasks()
-        self.assertEqual(len(tasks), 34)
+        self.assertEqual(len(tasks), 42)
         for task in tasks:
             helper = task / "tests/parallel_validation.py"
             if not helper.is_symlink():
@@ -591,16 +647,63 @@ void kernel_example(void) { for (int i=0; i<8; ++i) { ; } }
                 self.assertFalse((copied / helper.name).is_symlink())
                 compile((copied / helper.name).read_text(), str(copied / helper.name), "exec")
 
+    def test_app_exact_and_numeric_comparison(self):
+        exact = {"compare": {"mode": "exact"}}
+        app_compare("1 2 3", "1 2 3", exact, "same")
+        with self.assertRaises(ValidationFailure):
+            app_compare("1 2 4", "1 2 3", exact, "different")
+        numeric = {"compare": {"mode": "numeric", "rel_tol": 1e-4, "abs_tol": 1e-6}}
+        app_compare("x 1.00001, 2", "x 1.0, 2", numeric, "within tolerance")
+        for actual in ("x 1.1, 2", "y 1.0, 2", "x 1.0", "x nan, 2"):
+            with self.subTest(actual=actual), self.assertRaises(ValidationFailure):
+                app_compare(actual, "x 1.0, 2", numeric, "rejected")
+
+    def test_app_values_comparison_ignores_converged_rows_and_requires_patterns(self):
+        config = {"compare": {"mode": "values", "rel_tol": 1e-6, "floor": 1e-10, "required": ["^done$"],
+                              "patterns": [r"^(Iteration \d+): (\S+)"]}}
+        expected = "Iteration 0: 5.0\nIteration 10: 1e-3\nIteration 20: 1e-14\ndone"
+        app_compare("Iteration 0: 5.0\nIteration 10: 1.0000001e-3\ndone", expected, config, "converged early")
+        for actual in ("Iteration 0: 5.0\nIteration 10: 1e-3", "Iteration 0: 5.0\nIteration 10: 2e-3\ndone",
+                       "Iteration 0: 5.0\ndone", "Iteration 0: 5.0\nIteration 10: 1e-3\nIteration 30: 1e-2\ndone"):
+            with self.subTest(actual=actual), self.assertRaises(ValidationFailure):
+                app_compare(actual, expected, config, "rejected")
+
+    def test_app_collect_drops_timing_lines_and_compare_requires_every_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = {"outputs": ["stdout", "stderr", "result.txt"], "ignore": ["^Total time"]}
+            missing = app_collect(config, "x\n", "y\n", temporary)
+            with self.assertRaisesRegex(ValidationFailure, r"missing output \(result.txt\)"):
+                app_compare(missing, missing, config, "missing file")
+            (Path(temporary) / "result.txt").write_text("42\n")
+            collected = app_collect(config, "x\nTotal time: 3 s\n", "y\n", temporary)
+            self.assertEqual(collected, "== stdout ==\nx\n== stderr ==\ny\n== result.txt ==\n42")
+            app_compare(collected, collected, config, "complete")
+
+    def test_app_inputs_are_deterministic_and_well_formed(self):
+        config = {"inputs": {"graph": {"generator": "bfs_graph", "nodes": "{nodes}", "degree": 3, "seed": 7}}}
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            a = app_inputs(config, {"nodes": 50}, first)["graph"].read_text()
+            b = app_inputs(config, {"nodes": 50}, second)["graph"].read_text()
+            self.assertEqual(a, b)
+            numbers = list(map(int, a.split()))
+            nodes = numbers[0]
+            starts = numbers[1:1 + 2 * nodes]
+            edges = numbers[2 + 2 * nodes]
+            self.assertEqual(sum(starts[1::2]), edges)
+            self.assertEqual(len(numbers), 3 + 2 * nodes + 2 * edges)
+            self.assertTrue(all(0 <= target < nodes for target in numbers[3 + 2 * nodes::2]))
+
+    MINIMD = app_config(task_path("mantevo_minimd"))
+
     def test_miniMD_rejects_consistently_wrong_temperature_against_reference(self):
-        expected = parse_thermo(thermo_output(), 4)
-        actual = parse_thermo(thermo_output().replace("T*: 1.44", "T*: 0").replace("T*: 1.3", "T*: 0"), 4)
+        actual = thermo_output().replace("T*: 1.44", "T*: 0").replace("T*: 1.3", "T*: 0")
+        app_compare(thermo_output(), thermo_output(1), self.MINIMD, "reference run with one worker", 4)
         with self.assertRaisesRegex(ValidationFailure, "reference mismatch"):
-            compare_thermo(actual, expected, "wrong temperature in both worker configurations")
+            app_compare(actual, thermo_output(1), self.MINIMD, "wrong temperature in both worker configurations", 4)
 
     def test_miniMD_parses_by_field_name_not_print_order(self):
-        expected = parse_thermo(thermo_output(), 4)
         reordered = thermo_output().replace("    T*: 1.44\n    U*: -6.2", "    U*: -6.2\n    T*: 1.44")
-        self.assertEqual(parse_thermo(reordered, 4), expected)
+        app_compare(reordered, thermo_output(1), self.MINIMD, "reordered fields", 4)
 
     def test_miniMD_rejects_missing_duplicate_nonfinite_and_wrong_steps(self):
         output = thermo_output()
@@ -614,7 +717,7 @@ void kernel_example(void) { for (int i=0; i<8; ++i) { ; } }
             output.replace("threads: 4", "threads: 1"),
         ):
             with self.subTest(output=malformed), self.assertRaises(ValidationFailure):
-                parse_thermo(malformed, 4)
+                app_compare(malformed, thermo_output(1), self.MINIMD, "malformed", 4)
 
     def test_timeout_kills_descendants_that_keep_output_pipe_open(self):
         with tempfile.TemporaryDirectory() as temporary:

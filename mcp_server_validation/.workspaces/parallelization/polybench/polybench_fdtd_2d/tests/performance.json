@@ -1,9 +1,8 @@
 {
-  "kind": "polybench",
-  "source": "fdtd-2d.c",
-  "header": "fdtd-2d.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "TMAX": 10,
       "NX": 500,
       "NY": 500
@@ -11,14 +10,16 @@
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TMAX": 20,
         "NX": 1000,
         "NY": 1000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TMAX": 40,
         "NX": 2000,
         "NY": 2000

@@ -1,22 +1,23 @@
 {
-  "kind": "polybench",
-  "source": "adi.c",
-  "header": "adi.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "TSTEPS": 10,
       "N": 500
     }
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TSTEPS": 20,
         "N": 1000
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "TSTEPS": 40,
         "N": 2000
       }

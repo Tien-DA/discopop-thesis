@@ -1,6 +1,6 @@
 # Benchmark tasks
 
-The benchmark currently contains 53 tasks. Each task runs in `direct`,
+The benchmark currently contains 61 tasks. Each task runs in `direct`,
 `full_discopop`, `mcp`, `force_mcp`, and `prepared_mcp` modes. Correctness tasks require a race-free,
 functionally correct repair that preserves OpenMP parallel work. Performance
 tasks also record task-specific runtime measurements. The 19 race-repair tasks
@@ -92,7 +92,7 @@ task's `provenance.json` lists its modifications.
 
 ## OpenMP parallelization
 
-The 34 OpenMP tasks below use serial source as the editable starting point. Validation
+The 42 OpenMP tasks below use serial source as the editable starting point. Validation
 compares complete output against a hidden upstream reference with one and four
 OpenMP workers and requires an OpenMP parallel directive. These tasks intentionally
 fail the parallel-directive check before an agent edits them.
@@ -102,9 +102,9 @@ the suite they come from; the folder is recorded as `category` on each loaded ca
 
 | Folder | Suite | Tasks |
 | --- | --- | --- |
-| `mantevo` | Mantevo mini-apps | 2 (`mantevo_hpccg`, `mantevo_minimd`) |
+| `mantevo` | Mantevo mini-apps | 4 (`mantevo_comd`, `mantevo_hpccg`, `mantevo_minife`, `mantevo_minimd`) |
 | `polybench` | PolyBench/C 3.2 | 30 (`polybench_*`) |
-| `rodinia` | Rodinia 3.1 | 2 (`rodinia_hotspot`, `rodinia_lud`) |
+| `rodinia` | Rodinia 3.1 | 8 (`rodinia_bfs`, `rodinia_hotspot`, `rodinia_hotspot3d`, `rodinia_lavamd`, `rodinia_lud`, `rodinia_nw`, `rodinia_pathfinder`, `rodinia_srad`) |
 
 | Task ID in `benchmark.json` | Program |
 | --- | --- |
@@ -114,8 +114,57 @@ the suite they come from; the folder is recorded as `category` on each loaded ca
 | `rodinia_lud_openmp` | Rodinia 3.1 LU decomposition (base implementation); parallelize the factorization while preserving the exact single-precision result. |
 
 Additional tasks: 29 PolyBench/C 3.2 kernels (`polybench_*`, excluding GEMM) and
-Rodinia 3.1 `rodinia_hotspot_openmp`. All 34 include source, input or generated
+Rodinia 3.1 `rodinia_hotspot_openmp`. All 42 include source, input or generated
 input, hidden reference, build, correctness test, and performance measurement.
+
+### Declarative Rodinia and Mantevo tasks
+
+Eight larger applications exercise irregular access, wavefront dependencies,
+neighbour-list force computation and sparse solvers, where dependency evidence
+matters more than in the PolyBench kernels:
+
+| Task ID in `benchmark.json` | Program | Comparison |
+| --- | --- | --- |
+| `rodinia_pathfinder_openmp` | Rodinia PathFinder: row-by-row dynamic programming | exact |
+| `rodinia_nw_openmp` | Rodinia Needleman-Wunsch: blocked wavefront alignment | exact (score + traceback) |
+| `rodinia_srad_openmp` | Rodinia SRAD v2: anisotropic diffusion on an image | numeric, tolerance 1e-4 |
+| `rodinia_hotspot3d_openmp` | Rodinia HotSpot3D: 3D 7-point thermal stencil | numeric, tolerance 1e-5 |
+| `rodinia_lavamd_openmp` | Rodinia lavaMD: particle forces between neighbouring boxes | numeric, tolerance 1e-6 |
+| `rodinia_bfs_openmp` | Rodinia BFS: level-synchronous graph traversal | exact (node costs) |
+| `mantevo_comd_openmp` | Mantevo/ECP CoMD: Lennard-Jones molecular dynamics with link cells | energies, tolerance 1e-8 |
+| `mantevo_minife_openmp` | Mantevo miniFE: finite-element assembly and CG solve | initial residual, convergence, analytic check |
+
+Each task's hidden `tests/reference` is the official OpenMP implementation of the
+suite (gpu-rodinia `openmp/`, CoMD `src-openmp`, miniFE `openmp/`). The editable `src`
+is the serial baseline: for Rodinia the same upstream program with its OpenMP
+directives removed, for CoMD the upstream serial build (`src-mpi` without MPI), and
+for miniFE the serial `ref/` implementation. The serial baseline reproduces the reference output for
+1 and 4 workers. Every `provenance.json` lists the upstream commit, paths and
+packaging changes (e.g. fixed seeds, added includes, removed full-input dumps).
+
+HotSpot3D and BFS inputs are generated with fixed seeds, since the Rodinia data
+files are not distributed with the mirror. Performance compares the candidate with
+the upstream OpenMP reference at 1 and 4 workers.
+
+### Task specification (`tests/app.json`)
+
+All 42 parallelization tasks use the same oracle and performance harness. What
+differs between programs is declared in the hidden `tests/app.json`; the keys are
+documented at the top of the declarative section of
+`benchmark/validation/parallel_validation.py`:
+
+| Aspect | Keys | Examples |
+| --- | --- | --- |
+| Build | `language`, `compiler`, `sources`, `trusted_sources`, `include_dirs`, `flags`, `libs`, `validation_flags`, `two_pass` | PolyBench takes `polybench.c` and its headers from the reference; miniMD uses `mpicxx` and a two-pass build |
+| Reference | `reference` | `serial` (PolyBench, Hotspot, LUD, HPCCG) or `parallel` (upstream OpenMP: miniMD and the eight tasks above) |
+| Inputs and run | `inputs`, `args`, `validation_args` | LUD matrices, HotSpot3D grids and BFS graphs are generated with fixed seeds; Hotspot reads `input/` |
+| Output | `outputs`, `ignore`, `compare` | `exact` (PolyBench stderr dump, Hotspot, LUD, BFS), `numeric` with tolerances (SRAD, lavaMD), `values` rows (HPCCG, miniMD, CoMD, miniFE) |
+| Parallel evidence | `kernel`, `probe_case` | functions whose innermost loops must run on several workers |
+| Timing | `kernel_timer` | `polybench`: evaluator-owned kernel timer |
+
+`tests/performance.json` holds `{"kind": "app", "small_workload": ..., "calibration_workloads": [...]}`;
+workload parameters fill the placeholders of `args`/`inputs`, and `defines` become `-D` flags
+(PolyBench dataset and dimensions).
 
 Task definitions and their build, test, profiling, and optional performance
 commands are in `.workspaces/**/benchmark.json`. See [README.md](README.md)

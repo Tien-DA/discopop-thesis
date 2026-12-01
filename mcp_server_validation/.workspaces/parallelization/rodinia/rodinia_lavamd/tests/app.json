@@ -1,0 +1,49 @@
+{
+  "language": "c",
+  "reference": "parallel",
+  "sources": [
+    "*.c",
+    "kernel/*.c",
+    "util/num/*.c",
+    "util/timer/*.c"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "validation_flags": [
+    "-DOUTPUT"
+  ],
+  "args": [
+    "-cores",
+    "{workers}",
+    "-boxes1d",
+    "{boxes}"
+  ],
+  "outputs": [
+    "stdout",
+    "result.txt"
+  ],
+  "ignore": [
+    "^Configuration used",
+    "Time spent",
+    "^Total time",
+    "^\\s*-?[0-9.]+ s"
+  ],
+  "compare": {
+    "mode": "numeric",
+    "rel_tol": 1e-06,
+    "abs_tol": 2e-06
+  },
+  "kernel": {
+    "file": "kernel/kernel_cpu.c",
+    "functions": "kernel_cpu"
+  },
+  "validation_cases": [
+    {
+      "boxes": 2
+    },
+    {
+      "boxes": 4
+    }
+  ]
+}

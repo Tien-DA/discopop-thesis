@@ -1,0 +1,34 @@
+{
+  "language": "c++",
+  "reference": "parallel",
+  "sources": [
+    "*.cpp"
+  ],
+  "args": [
+    "{cols}",
+    "{rows}"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "ignore": [
+    "^timer:"
+  ],
+  "compare": {
+    "mode": "exact"
+  },
+  "kernel": {
+    "file": "pathfinder.cpp",
+    "functions": "run"
+  },
+  "validation_cases": [
+    {
+      "cols": 1000,
+      "rows": 100
+    },
+    {
+      "cols": 4099,
+      "rows": 37
+    }
+  ]
+}

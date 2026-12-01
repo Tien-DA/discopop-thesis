@@ -1,0 +1,20 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "n": 10,
+    "steps": 20,
+    "rate": 10
+  },
+  "calibration_workloads": [
+    {
+      "n": 20,
+      "steps": 50,
+      "rate": 10
+    },
+    {
+      "n": 30,
+      "steps": 50,
+      "rate": 10
+    }
+  ]
+}

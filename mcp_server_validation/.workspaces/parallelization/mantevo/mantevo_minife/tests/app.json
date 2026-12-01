@@ -1,0 +1,56 @@
+{
+  "language": "c++",
+  "reference": "parallel",
+  "sources": [
+    "*.cpp",
+    "utils/*.cpp"
+  ],
+  "include_dirs": [
+    ".",
+    "utils",
+    "fem"
+  ],
+  "flags": [
+    "-DMINIFE_SCALAR=double",
+    "-DMINIFE_LOCAL_ORDINAL=int",
+    "-DMINIFE_GLOBAL_ORDINAL=int",
+    "-DMINIFE_CSR_MATRIX"
+  ],
+  "args": [
+    "nx={nx}",
+    "ny={ny}",
+    "nz={nz}",
+    "verify_solution=1"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "compare": {
+    "mode": "values",
+    "rel_tol": 1e-09,
+    "abs_tol": 0.0,
+    "required": [
+      "^solution matches analytic solution",
+      "^Final Resid Norm: \\d(\\.\\d+)?e-(1\\d|[2-9]\\d)\\s*$"
+    ],
+    "patterns": [
+      "^(Initial Residual) = (\\S+)"
+    ]
+  },
+  "kernel": {
+    "file": "Vector_functions.hpp",
+    "functions": "waxpby|fused_waxpby|daxpby|dot"
+  },
+  "validation_cases": [
+    {
+      "nx": 20,
+      "ny": 24,
+      "nz": 16
+    },
+    {
+      "nx": 30,
+      "ny": 30,
+      "nz": 30
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 """Evaluator-owned builds and paired performance measurements for parallel tasks.
 
-The hidden tests/performance.json selects sources and bounded workloads. No
-candidate Makefile or candidate-built executable is used. PolyBench reports
-both a trusted monotonic kernel timer and complete process latency; other
-applications report process latency only. Correctness remains a separate gate.
+The hidden tests/app.json (shared with the correctness oracle) specifies sources,
+flags, inputs and output comparison; tests/performance.json selects bounded
+workloads. No candidate Makefile or candidate-built executable is used. Tasks
+with "kernel_timer": "polybench" report both a trusted monotonic kernel timer and
+complete process latency; other applications report process latency only.
+Correctness remains a separate gate.
 """
 from __future__ import annotations
 
@@ -27,8 +29,11 @@ from pathlib import Path
 
 if __package__:
     from .performance_repair import bootstrap_interval
+    from ..validation import parallel_validation as app_spec
 else:
     from performance_repair import bootstrap_interval
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
+    import parallel_validation as app_spec
 
 ROUNDS = 15
 TARGET_SECONDS = 0.1
@@ -165,15 +170,23 @@ def comparisons(samples, pairs):
 
 
 class Experiment:
+    """Paired measurements of one task, driven by its hidden tests/app.json."""
+
     def __init__(self, root, reference, work, config):
         self.root, self.reference, self.work, self.config = root, reference, work, config
-        self.kind = config["kind"]
-        self.compiler = shlex.split(os.environ.get("CC" if self.kind in ("polybench", "lud") else "CXX",
-                                                   "mpicxx" if self.kind == "minimd" else
-                                                   "c++" if self.kind in ("hotspot", "hpccg") else "cc"))
-        if self.kind == "minimd":
-            self.compiler = shlex.split(os.environ.get("MPICXX", "mpicxx"))
-        self.flags = ["-O3", *omp_flags()]
+        self.app = app_spec.app_config(root)
+        self.kind = config.get("kind", "app")
+        if self.kind != "app":
+            raise RuntimeError(f"unsupported performance specification kind: {self.kind}")
+        self.compiler = app_spec.app_compiler(self.app)
+        self.openmp = omp_flags()
+        self.flags = ["-O3", *self.openmp]
+        self.timer = self.app.get("kernel_timer")
+        self.parallel_reference = self.app.get("reference", "serial") == "parallel"
+        self.trusted = root / "tests/reference"
+        self.input_dir = reference / "input"
+        self.run_dir = work / "run"
+        self.run_dir.mkdir()
         self.build_commands = []
         self.build_cache = {}
         self.affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
@@ -185,44 +198,22 @@ class Experiment:
         self.build_commands.append(args)
         command(args, cwd=cwd, timeout=180)
 
-    def lud_input(self, size):
-        """Diagonally dominant matrix generated per workload; the same generator as the task input."""
-        path = self.work / f"matrix_{size}.dat"
-        if not path.exists():
-            rng = random.Random(size)
-            rows = [" ".join(f"{rng.random() + (size if i == j else 0):.6f}" for j in range(size))
-                    for i in range(size)]
-            path.write_text(f"{size}\n" + "\n".join(rows) + "\n", encoding="utf-8")
-        return path
-
-    def invocation(self, executable, workers, workload, verify=False):
-        args = [str(executable)]
-        if self.kind == "hotspot":
-            inputs = self.reference / "input"
-            args += ["512", "512", str(workload["iterations"]), str(workers),
-                     str(inputs / "temp_512"), str(inputs / "power_512"),
-                     str(self.work / "hotspot-output")]
-        elif self.kind == "lud":
-            args += ["-i", str(self.lud_input(workload["size"]))]
-            if verify:
-                args.append("-v")
-        elif self.kind == "hpccg":
-            args += [str(dimension) for dimension in workload["dims"]]
-        elif self.kind == "minimd":
-            args = ["mpirun", "-np", "1", *args, "-i",
-                    str(self.reference / "src/in.lj.miniMD"), "-n", str(workload["iterations"]),
-                    "-t", str(workers), "-o", "1", "--yaml_screen"]
+    def invocation(self, executable, workers, workload, validation=False):
+        inputs = app_spec.app_inputs(self.app, workload, self.work / "inputs")
+        args = app_spec.app_args(self.app, executable, workload, workers, inputs, input_dir=self.input_dir,
+                                 trusted=self.trusted, validation=validation)
         if self.cpu_set and shutil.which("taskset"):
             args = ["taskset", "--cpu-list", ",".join(map(str, self.cpu_set)), *args]
         return args
 
-    def run(self, executable, workers, workload):
-        args = self.invocation(executable, workers, workload)
+    def run(self, executable, workers, workload, validation=False):
+        args = self.invocation(executable, workers, workload, validation)
+        app_spec.app_clear_outputs(self.app, self.run_dir)
         start = time.perf_counter_ns()
-        process = command(args, cwd=self.work, env=environment(workers))
+        process = command(args, cwd=self.run_dir, env=environment(workers))
         wall = (time.perf_counter_ns() - start) / 1e9
         kernel = None
-        if self.kind == "polybench":
+        if self.timer == "polybench":
             matches = re.findall(r"^BENCHMARK_KERNEL_SECONDS=([0-9.eE+-]+)$",
                                  process.stdout, re.MULTILINE)
             if len(matches) != 1:
@@ -230,11 +221,13 @@ class Experiment:
             kernel = float(matches[0])
             if not math.isfinite(kernel) or kernel <= 0 or kernel > wall:
                 raise RuntimeError("invalid PolyBench kernel timing")
-        elif self.kind == "minimd":
-            counts = re.findall(r"^\s*threads:\s*(\d+)\s*$", process.stdout, re.M)
-            if not counts or any(int(value) != workers for value in counts):
-                raise RuntimeError("miniMD did not confirm the requested OpenMP worker count")
-        return wall, kernel, process.stdout
+        try:
+            # e.g. miniMD must confirm the requested OpenMP worker count in every run.
+            app_spec.app_runtime_checks(self.app, process.stdout, workers, f"workers={workers}",
+                                        worker_patterns_only=True)
+        except app_spec.ValidationFailure as error:
+            raise RuntimeError(str(error)) from error
+        return wall, kernel, process
 
     def build(self, candidate, workload, validation=False):
         key = (candidate, json.dumps(workload, sort_keys=True), validation)
@@ -242,64 +235,32 @@ class Experiment:
             return self.build_cache[key]
         directory = self.work / f"build-{len(self.build_cache)}"
         directory.mkdir()
-        source = self.root if candidate else self.reference
+        tree = self.root / "src" if candidate else self.trusted
         executable = directory / "program"
-        flags = list(self.flags)
-        if self.kind == "polybench":
-            trusted = self.root / "tests/reference"
-            header = trusted / self.config["header"]
-            # _XOPEN_SOURCE exposes M_PI (used by atax/bicg); matches parallel_validation.py.
-            common = ["-std=c11", "-D_POSIX_C_SOURCE=200112L", "-D_XOPEN_SOURCE=600", "-DSMALL_DATASET",
-                      "-DPOLYBENCH_TIME", "-DPOLYBENCH_NO_FLUSH_CACHE",
-                      *[f"-D{name}={value}" for name, value in workload["dimensions"].items()],
-                      "-include", str(trusted / "polybench.h"), "-include", str(header),
-                      f"-I{trusted}"]
-            extra_sources = []
-            if validation:
-                common += ["-DPOLYBENCH_DUMP_ARRAYS"]
-                buffer = directory / "validation_buffer.c"
-                buffer.write_text(VALIDATION_BUFFER)
-                extra_sources.append(str(buffer))
-            # Use the original trusted support code for allocation. Rename its
-            # timers so the evaluator's monotonic implementation owns timing.
-            support = directory / "support.o"
-            renames = [f"-Dpolybench_timer_{name}=upstream_timer_{name}"
-                       for name in ("start", "stop", "print")]
-            self.compile([*self.compiler, *flags, *common, *renames, "-c",
-                          str(trusted / "polybench.c"), "-o", str(support)])
+        extra_flags, extra_sources, objects = [], [], None
+        if self.timer == "polybench":
+            # Use the original trusted support code for allocation. Rename its timers
+            # so the evaluator's monotonic implementation owns timing.
+            extra_flags = ["-DPOLYBENCH_TIME", "-DPOLYBENCH_NO_FLUSH_CACHE"]
+            renames = [f"-Dpolybench_timer_{name}=upstream_timer_{name}" for name in ("start", "stop", "print")]
+            flags = app_spec.app_flags(self.app, tree, self.trusted, params=workload, validation=validation,
+                                       openmp=self.openmp, extra=extra_flags)
+            objects = []
+            for support in app_spec.app_sources(self.app, tree, self.trusted)[1]:
+                objects.append(directory / f"{support.stem}.o")
+                self.compile([*self.compiler, *flags, *renames, "-c", str(support), "-o", str(objects[-1])])
             timer = directory / "timer.c"
             timer.write_text(TIMER)
-            kernel = (self.root / "src" if candidate else trusted) / self.config["source"]
-            self.compile([*self.compiler, *flags, *common, str(kernel), str(support),
-                          str(timer), *extra_sources, "-lm", "-o", str(executable)])
-        elif self.kind == "hotspot":
-            kernel = (self.root / "src" if candidate else self.root / "tests/reference") / "hotspot.cpp"
-            self.compile([*self.compiler, *flags, str(kernel), "-o", str(executable)])
-        elif self.kind == "lud":
-            source_dir = self.root / "src" if candidate else self.root / "tests/reference"
-            sources = [source_dir / name for name in ("lud.c", "lud_base.c", "common.c")]
-            self.compile([*self.compiler, *flags, *map(str, sources), "-lm", "-o", str(executable)])
-        elif self.kind == "hpccg":
-            source_dir = self.root / "src" if candidate else self.root / "tests/reference"
-            sources = sorted(source_dir.glob("*.cpp"))
-            self.compile([*self.compiler, *flags, *map(str, sources), "-lm", "-o", str(executable)])
-        else:
-            flags += ["-DMPICH_IGNORE_CXX_SEEK", "-DDEVICE=1", "-DUSE_SIMD", "-DNOCHUNK", "-mavx"]
-            src = source / "src"
-            objects = []
-            # Match upstream Makefile.default's two-pass build. OMPFORSCHEDULE
-            # expands to a literal #pragma; it becomes a directive only when
-            # the preprocessed .2.cpp is compiled in a second invocation.
-            # Build both sides this way, without modifying either source tree.
-            for index, name in enumerate(self.config["sources"]):
-                preprocessed = directory / f"{index}-{Path(name).stem}.2.cpp"
-                obj = directory / f"{index}-{Path(name).stem}.o"
-                self.compile([*self.compiler, *flags, f"-I{src}", "-E",
-                              str(src / name), "-o", str(preprocessed)])
-                self.compile([*self.compiler, *flags, f"-I{src}", "-c",
-                              str(preprocessed), "-o", str(obj)])
-                objects.append(str(obj))
-            self.compile([*self.compiler, *flags, *objects, "-o", str(executable)])
+            extra_sources.append(timer)
+        if validation and "stderr" in self.app.get("outputs", []):
+            buffer = directory / "validation_buffer.c"
+            buffer.write_text(VALIDATION_BUFFER)
+            extra_sources.append(buffer)
+        for args in app_spec.app_build_commands(
+                self.app, tree, executable, directory, trusted=self.trusted, params=workload,
+                validation=validation, compiler=self.compiler, openmp=self.openmp,
+                extra_flags=extra_flags, extra_sources=extra_sources, objects=objects):
+            self.compile(args)
         self.build_cache[key] = executable
         return executable
 
@@ -322,7 +283,8 @@ class Experiment:
     def plan(self):
         # Share one reference-calibrated workload across modes of the same case.
         path = self.root.parent.parent / "parallel_performance_plan.json"
-        fingerprint = hashlib.sha256(json.dumps(self.config, sort_keys=True).encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps({"performance": self.config, "app": self.app},
+                                                sort_keys=True).encode()).hexdigest()
         if path.exists():
             saved = json.loads(path.read_text())
             if saved.get("config_sha256") != fingerprint:
@@ -349,73 +311,46 @@ class Experiment:
         return saved
 
     def validate(self, workload):
+        """Compare candidate (1 and 4 workers) with the reference (1 worker) at this workload."""
+        compare = self.app.get("compare", {"mode": "exact"})
+        # Large stderr array dumps (PolyBench) are hashed as a stream, never held in memory.
+        digest = self.app.get("outputs") == ["stderr"] and compare["mode"] == "exact" \
+            and not self.app.get("ignore")
         controls = []
         for candidate, workers in ((False, 1), (True, 1), (True, 4)):
-            binary = self.build(candidate, workload, validation=self.kind == "polybench")
-            if self.kind == "polybench":
-                side = "candidate" if candidate else "reference"
-                try:
-                    controls.append(output_digest(self.invocation(binary, workers, workload),
-                                                  cwd=self.work, env=environment(workers)))
-                except RuntimeError as error:
-                    raise RuntimeError(f"{side}, workers={workers}, workload={workload}: {error}") from error
-                continue
-            if self.kind in ("lud", "hpccg"):
-                stdout = command(self.invocation(binary, workers, workload, verify=self.kind == "lud"),
-                                 cwd=self.work, env=environment(workers)).stdout
-                if self.kind == "lud":
-                    # Wall-clock time is the only nondeterministic line; the verification dump is exact.
-                    text = re.sub(r"^Time consumed\(ms\):.*\n?", "", stdout, flags=re.M)
-                    if ">>>Verify<<<<" not in text:
-                        raise RuntimeError("missing LUD verification output")
-                    controls.append(text)
+            binary = self.build(candidate, workload, validation=True)
+            side = "candidate" if candidate else "reference"
+            try:
+                if digest:
+                    controls.append(output_digest(self.invocation(binary, workers, workload, True),
+                                                  cwd=self.run_dir, env=environment(workers)))
                 else:
-                    rows = [(" ".join(match[1].split()), float(match[2])) for match in re.finditer(
-                        r"^(Initial Residual = |Iteration = \s*\d+\s+Residual = |Number of iterations: |"
-                        r"Final residual: )(\S+)\s*$", stdout, re.M)]
-                    if not rows or not all(math.isfinite(value) for _, value in rows):
-                        raise RuntimeError("missing or non-finite HPCCG residual validation output")
-                    controls.append(rows)
-                continue
-            stdout = self.run(binary, workers, workload)[2]
-            if self.kind == "hotspot":
-                output = self.work / "hotspot-output"
-                if not output.is_file() or not output.stat().st_size:
-                    raise RuntimeError("Hotspot did not produce validation output")
-                controls.append(hashlib.sha256(output.read_bytes()).hexdigest())
-                output.unlink()
-            else:
-                values = [float(value) for value in re.findall(
-                    r"^\s*(?:T\*|U\*|P\*|Conservation):\s*(\S+)", stdout, re.M)]
-                if not values or not all(math.isfinite(value) for value in values):
-                    raise RuntimeError("missing or non-finite miniMD thermodynamic validation output")
-                controls.append(values)
-        for candidate in controls[1:]:
-            if self.kind == "minimd":
-                equal = len(candidate) == len(controls[0]) and all(
-                    math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-7)
-                    for a, b in zip(candidate, controls[0]))
-            elif self.kind == "hpccg":
-                equal = len(candidate) == len(controls[0]) and all(
-                    key == reference_key and math.isclose(value, reference, rel_tol=1e-6, abs_tol=1e-10)
-                    for (key, value), (reference_key, reference) in zip(candidate, controls[0]))
-            else:
+                    process = self.run(binary, workers, workload, validation=True)[2]
+                    controls.append(app_spec.app_collect(self.app, process.stdout, process.stderr, self.run_dir))
+            except RuntimeError as error:
+                raise RuntimeError(f"{side}, workers={workers}, workload={workload}: {error}") from error
+        for workers, candidate in zip((1, 4), controls[1:]):
+            if digest:
                 equal = candidate == controls[0]
+            else:
+                try:
+                    app_spec.app_compare(candidate, controls[0], self.app,
+                                         f"performance workload={workload} workers={workers}", workers)
+                    equal = True
+                except app_spec.ValidationFailure:
+                    equal = False
             if not equal:
                 raise RuntimeError("candidate output differs from reference at performance workload")
         return dict(passed=True, workers=[1, 4],
-                    method={"polybench": "formatted_array_dump_sha256_and_byte_count",
-                            "hotspot": "output_file_sha256", "minimd": "thermodynamic_values_tolerance_1e-7",
-                            "lud": "lud_factorization_dump_exact",
-                            "hpccg": "cg_residual_history_tolerance_1e-6"}[self.kind])
+                    method="stderr_dump_sha256_and_byte_count" if digest else f"app_output_{compare['mode']}")
 
     def measure(self, workload):
         validation = self.validate(workload)
         reference, candidate = self.build(False, workload), self.build(True, workload)
-        configs = [("upstream_serial_reference" if self.kind != "minimd" else "upstream_reference", reference, 1),
-                   ("candidate", candidate, 1), ("candidate", candidate, 4)]
-        if self.kind == "minimd":
-            configs.insert(1, ("upstream_reference", reference, 4))
+        label = "upstream_reference" if self.parallel_reference else "upstream_serial_reference"
+        configs = [(label, reference, 1), ("candidate", candidate, 1), ("candidate", candidate, 4)]
+        if self.parallel_reference:
+            configs.insert(1, (label, reference, 4))
         ids = [f"{label}_{workers}_worker" for label, _, workers in configs]
         # Independent process warmups warm pages/files, not a persistent OpenMP team.
         for _, binary, workers in configs:
@@ -444,7 +379,7 @@ class Experiment:
         pairs = [("candidate_1_worker_vs_serial_reference", baseline, "candidate_1_worker", "higher_is_faster"),
                  ("candidate_4_workers_vs_serial_reference", baseline, "candidate_4_worker", "higher_is_faster"),
                  ("candidate_scaling_1_to_4_workers", "candidate_1_worker", "candidate_4_worker", "higher_is_better_scaling")]
-        if self.kind == "minimd":
+        if self.parallel_reference:
             pairs = [("candidate_vs_reference_1_worker", baseline, "candidate_1_worker", "higher_is_faster"),
                      ("candidate_vs_reference_4_workers", ids[1], "candidate_4_worker", "higher_is_faster"),
                      ("reference_scaling_1_to_4_workers", baseline, ids[1], "higher_is_better_scaling"),
@@ -483,7 +418,7 @@ def measure(root):
                     runtime_probe_threads=observed, allowed_cpus=experiment.affinity,
                     process_cpu_set=experiment.cpu_set if shutil.which("taskset") else None,
                     machine=dict(system=platform.platform(), architecture=platform.machine()),
-                    kernel_timing=("trusted_monotonic_polybench_timer_no_cache_flush" if experiment.kind == "polybench"
+                    kernel_timing=("trusted_monotonic_polybench_timer_no_cache_flush" if experiment.timer == "polybench"
                                    else "unavailable: application timer is not evaluator-controlled"),
                     performance_workload_correctness="validated against reference at both measured workloads")
 

@@ -1,0 +1,20 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "nx": 30,
+    "ny": 30,
+    "nz": 30
+  },
+  "calibration_workloads": [
+    {
+      "nx": 60,
+      "ny": 60,
+      "nz": 60
+    },
+    {
+      "nx": 100,
+      "ny": 100,
+      "nz": 100
+    }
+  ]
+}

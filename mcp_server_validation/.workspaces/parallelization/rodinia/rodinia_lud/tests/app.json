@@ -1,0 +1,48 @@
+{
+  "language": "c",
+  "sources": [
+    "*.c"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "inputs": {
+    "matrix": {
+      "generator": "lud_matrix",
+      "size": "{size}",
+      "seed": "{size}"
+    }
+  },
+  "args": [
+    "-i",
+    "{matrix}"
+  ],
+  "validation_args": [
+    "-v"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "ignore": [
+    "^Time consumed\\(ms\\):"
+  ],
+  "compare": {
+    "mode": "exact",
+    "required": [
+      ">>>Verify<<<<"
+    ]
+  },
+  "kernel": {
+    "file": "lud_base.c",
+    "functions": "lud_base"
+  },
+  "validation_cases": [
+    {
+      "size": 64
+    },
+    {
+      "size": 128
+    }
+  ],
+  "probe_case": 1
+}

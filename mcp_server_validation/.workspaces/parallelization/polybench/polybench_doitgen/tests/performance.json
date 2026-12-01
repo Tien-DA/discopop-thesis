@@ -1,9 +1,8 @@
 {
-  "kind": "polybench",
-  "source": "doitgen.c",
-  "header": "doitgen.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "NQ": 32,
       "NR": 32,
       "NP": 32
@@ -11,14 +10,16 @@
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NQ": 64,
         "NR": 64,
         "NP": 64
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NQ": 128,
         "NR": 128,
         "NP": 128

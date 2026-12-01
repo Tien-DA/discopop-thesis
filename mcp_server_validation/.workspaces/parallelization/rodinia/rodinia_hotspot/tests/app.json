@@ -1,0 +1,35 @@
+{
+  "language": "c++",
+  "sources": [
+    "hotspot.cpp"
+  ],
+  "args": [
+    "{size}",
+    "{size}",
+    "{iterations}",
+    "{workers}",
+    "{input}/temp_{size}",
+    "{input}/power_{size}",
+    "temperature.out"
+  ],
+  "outputs": [
+    "temperature.out"
+  ],
+  "compare": {
+    "mode": "exact"
+  },
+  "kernel": {
+    "file": "hotspot.cpp",
+    "functions": "single_iteration"
+  },
+  "validation_cases": [
+    {
+      "size": 64,
+      "iterations": 2
+    },
+    {
+      "size": 128,
+      "iterations": 2
+    }
+  ]
+}

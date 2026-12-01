@@ -7,6 +7,7 @@ are required. Instrumentation is used only in a separate diagnostic build.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -254,7 +255,9 @@ static void pv_report(void) {
 }
 __attribute__((constructor)) static void pv_init(void) { atexit(pv_report); }
 '''
-    return f"#define PV_SITES {sites}\n" + preamble + "\n" + source, sites
+    # The guard keeps an instrumented header that is included more than once valid.
+    return (f"#ifndef PV_INSTRUMENTED\n#define PV_INSTRUMENTED\n#define PV_SITES {sites}\n"
+            + preamble + "\n#endif\n" + source, sites)
 
 
 def require_parallel(report, sites):
@@ -288,291 +291,347 @@ def omp_flags():
     return ["-fopenmp"]
 
 
-def compare_bytes(actual, expected, label):
-    print(f"output comparison: {label}", file=sys.stderr)
-    if not actual or not expected:
-        raise ValidationFailure(f"missing output: {label}")
-    if actual != expected:
-        raise ValidationFailure(f"output differs from reference: {label}")
+# --- Declarative task specification ------------------------------------------------
+# Every parallelization task is described by its hidden tests/app.json: how to build
+# the candidate (src) and the trusted reference (tests/reference), how to generate
+# inputs and run the program, which outputs to compare and how, and which kernel
+# functions must execute a loop with several OpenMP workers. tests/performance.json
+# reuses the same specification. Keys:
+#   language            "c" or "c++"; compiler is $CC/$CXX (default cc/c++)
+#   compiler            optional [environment variable, default], e.g. ["MPICXX", "mpicxx"]
+#   reference           "serial" (default) or "parallel" (upstream OpenMP reference)
+#   sources             globs relative to the source tree
+#   trusted_sources     support files always taken from tests/reference (e.g. polybench.c)
+#   include_dirs        relative to the source tree (default ["."])
+#   flags, libs         compiler flags and libraries; flags may use {trusted}
+#   validation_flags    flags of validation builds only (e.g. output switches)
+#   two_pass            preprocess (-E) then compile each source, as miniMD's Makefile does
+#   inputs              generated inputs: name -> {"generator": ..., parameters}
+#   args                command line; placeholders {workers}, {exe}, {input} (task input/),
+#                       {trusted}, workload parameters and input names; without {exe}
+#                       the executable is prepended
+#   validation_args     arguments appended in validation runs (e.g. a verification dump)
+#   outputs             "stdout", "stderr" and/or files written to the working directory
+#   ignore              regular expressions of nondeterministic lines (timing) to drop
+#   compare             mode "exact" | "numeric" | "values" with tolerances, see app_compare
+#   kernel              {"file": ..., "functions": regex} probed for multi-worker execution
+#   validation_cases    workload parameters; "defines" maps to -D flags
+#   probe_case          index of the validation case used for the probe (default 0)
+#   kernel_timer        "polybench": performance builds time the instrumentation region
+
+APP_PLACEHOLDER = re.compile(r"\{(\w+)\}")
+NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[-+]?(?:nan|inf)", re.I)
+SECTION = re.compile(r"^== (.+) ==$", re.M)
 
 
-def validate_polybench(root, work):
-    trusted = root / "tests/reference"
-    kernels = [path for path in trusted.glob("*.c") if path.name != "polybench.c"]
-    if len(kernels) != 1:
-        raise ValidationFailure("expected exactly one trusted PolyBench kernel")
-    kernel = kernels[0]
-    source = root / "src" / kernel.name
-    compiler = shlex.split(os.environ.get("CC") or "cc")
-    common = ["-O3", "-std=c11", "-D_POSIX_C_SOURCE=200112L", "-D_XOPEN_SOURCE=600",
-              "-DMEDIUM_DATASET" if kernel.stem == "gemm" else "-DSMALL_DATASET",
-              "-DPOLYBENCH_DUMP_ARRAYS"]
-
-    def build(path, support, output, parallel):
-        checked([*compiler, *common, *(omp_flags() if parallel else ()),
-                 f"-I{path.parent}", path, support, "-lm", "-o", output], cwd=root, build=True)
-
-    # Compile and validate the real source before requesting instrumentation.
-    build(source, source.parent / "polybench.c", work / "candidate", True)
-    build(kernel, trusted / "polybench.c", work / "reference", False)
-    reference = checked([work / "reference"], cwd=work).stderr
-    for workers in (1, 4):
-        result = checked([work / "candidate"], cwd=work, workers=workers)
-        compare_bytes(result.stderr, reference, f"candidate workers={workers}")
-    text, sites = instrument(source.read_text(), r"kernel_\w+")
-    diagnostic = work / source.name
-    diagnostic.write_text(text)
-    # The diagnostic source lives outside src; headers still come from src.
-    checked([*compiler, *common, *omp_flags(), f"-I{source.parent}", diagnostic,
-             source.parent / "polybench.c", "-lm", "-o", work / "diagnostic"], cwd=root, build=True)
-    report = work / "workers.txt"
-    result = checked([work / "diagnostic"], cwd=work, workers=4, report=report)
-    compare_bytes(result.stderr, reference, "diagnostic workers=4")
-    require_parallel(report, sites)
+def app_config(root):
+    return json.loads((Path(root) / "tests/app.json").read_text(encoding="utf-8"))
 
 
-def validate_hotspot(root, work):
-    source = root / "src/hotspot.cpp"
-    reference = root / "tests/reference/hotspot.cpp"
-    compiler = shlex.split(os.environ.get("CXX") or "c++")
-    for path, name in ((source, "candidate"), (reference, "reference")):
-        checked([*compiler, "-O3", *omp_flags(), path, "-o", work / name], cwd=root, build=True)
-
-    def execute(binary, size, workers, report=None):
-        output = work / "temperature.out"
-        output.unlink(missing_ok=True)
-        checked([binary, size, size, 2, workers, root / f"input/temp_{size}",
-                 root / f"input/power_{size}", output], cwd=work, workers=workers, report=report)
-        return output.read_bytes() if output.is_file() else b""
-
-    references = {}
-    for size in (64, 128):
-        references[size] = execute(work / "reference", size, 1)
-        for workers in (1, 4):
-            compare_bytes(execute(work / "candidate", size, workers), references[size],
-                          f"candidate size={size} workers={workers}")
-    text, sites = instrument(source.read_text(), r"single_iteration")
-    diagnostic = work / "hotspot.cpp"
-    diagnostic.write_text(text)
-    checked([*compiler, "-O3", *omp_flags(), f"-I{source.parent}", diagnostic,
-             "-o", work / "diagnostic"], cwd=root, build=True)
-    for size in (64, 128):
-        report = work / "workers.txt"
-        compare_bytes(execute(work / "diagnostic", size, 4, report), references[size],
-                      f"diagnostic size={size} workers=4")
-        require_parallel(report, sites)
+def app_compiler(config):
+    cxx = config["language"] == "c++"
+    variable, default = config.get("compiler") or (("CXX", "c++") if cxx else ("CC", "cc"))
+    return shlex.split(os.environ.get(variable) or default)
 
 
-THERMO_FIELDS = ("T*", "U*", "P*", "Conservation")
+def app_substitute(value, values):
+    def replace(match):
+        if match[1] not in values:
+            raise ValidationFailure(f"unknown application placeholder: {match[1]}")
+        return str(values[match[1]])
+    return APP_PLACEHOLDER.sub(replace, str(value))
 
 
-def parse_thermo(output, workers):
-    if "minimd" not in output.lower() or "thermodynamic_output:" not in output:
-        raise ValidationFailure("missing miniMD banner or thermodynamic output")
-    counts = re.findall(r"^\s*threads:\s*(\d+)\s*$", output, re.M)
-    if not counts or any(int(value) != workers for value in counts):
-        raise ValidationFailure(f"miniMD did not report {workers} thread(s)")
-    section = output.split("thermodynamic_output:", 1)[1].split("\ntime:", 1)[0]
-    values = {}
-    step = None
-    for line in section.splitlines():
-        match = re.fullmatch(r"\s*timestep:\s*(\d+)\s*", line)
-        if match:
-            step = int(match[1])
-            if step in values:
-                raise ValidationFailure(f"duplicate miniMD timestep {step}")
-            values[step] = {}
-            continue
-        match = re.fullmatch(r"\s*(T\*|U\*|P\*|Conservation):\s*(\S+)\s*", line)
-        if not match:
-            continue
-        if step is None or match[1] in values[step]:
-            raise ValidationFailure("misplaced or duplicate miniMD thermodynamic field")
-        try:
-            value = float(match[2])
-        except ValueError as error:
-            raise ValidationFailure("invalid miniMD thermodynamic value") from error
-        if not math.isfinite(value):
-            raise ValidationFailure("non-finite miniMD thermodynamic value")
-        values[step][match[1]] = value
-    # -n 10 with the trusted input's thermo interval 100 emits start and end.
-    if set(values) != {0, 10} or any(set(row) != set(THERMO_FIELDS) for row in values.values()):
-        raise ValidationFailure("miniMD requires all thermodynamic fields at timesteps 0 and 10")
-    return values
+def app_sources(config, tree, trusted):
+    """Candidate-tree sources plus trusted support sources, which always come from the reference."""
+    names = set(config.get("trusted_sources", []))
+    files = sorted({path for pattern in config["sources"] for path in Path(tree).glob(pattern)
+                    if path.name not in names})
+    if not files:
+        raise ValidationFailure(f"no application sources in {tree}")
+    return files, [Path(trusted) / name for name in sorted(names)]
 
 
-def compare_thermo(actual, expected, label):
-    print(f"output comparison: {label}", file=sys.stderr)
-    if actual.keys() != expected.keys():
-        raise ValidationFailure(f"miniMD timestep mismatch: {label}")
-    for step, fields in expected.items():
-        for name, value in fields.items():
-            if abs(actual[step][name] - value) > 1e-7 + 1e-7 * abs(value):
-                raise ValidationFailure(
-                    f"miniMD reference mismatch ({label}, timestep={step}, {name}): "
-                    f"candidate={actual[step][name]}, reference={value}")
+def app_flags(config, tree, trusted, *, params=None, validation=False, openmp=None, extra=()):
+    defines = [f"-D{name}={value}" for name, value in ((params or {}).get("defines") or {}).items()]
+    includes = [f"-I{Path(tree) / directory}" for directory in config.get("include_dirs", ["."])]
+    flags = [app_substitute(flag, {"trusted": trusted}) for flag in config.get("flags", [])]
+    return ["-O3", *(omp_flags() if openmp is None else openmp), *flags,
+            *(config.get("validation_flags", []) if validation else []), *defines, *extra, *includes]
 
 
-def validate_minimd(root, work):
-    trusted = root / "tests/reference"
-    reference = work / "reference"
-    shutil.copytree(trusted, reference)
-    checked(["make", "-f", "Makefile.default", "copy", "CC=mpicxx", "LINK=mpicxx"],
-            cwd=reference, build=True)
-    input_path = reference / "in.lj.miniMD"
+def app_build_commands(config, tree, output, workdir, *, trusted, params=None, validation=False,
+                       compiler=None, openmp=None, extra_flags=(), extra_sources=(), objects=None):
+    """Compiler invocations building `output` from `tree`, using only the trusted specification.
 
-    def execute(binary, workers, report=None):
-        result = checked(["mpirun", "-np", "1", binary, "-i", input_path, "-n", "10",
-                          "-t", workers, "-o", "1", "--yaml_screen"],
-                         cwd=work, workers=workers, report=report)
-        return parse_thermo(result.stdout, workers)
-
-    expected = execute(reference / "miniMD", 1)
-    for workers in (1, 4):
-        compare_thermo(execute(root / "src/miniMD", workers), expected,
-                       f"candidate workers={workers}")
-    # Probe only the Lennard-Jones force kernel, excluding setup and output.
-    diagnostic = work / "diagnostic"
-    shutil.copytree(root / "src", diagnostic, ignore=shutil.ignore_patterns(
-        "Obj_*", "miniMD", "*.o", "*.2.cpp"))
-    kernel = diagnostic / "force_lj.cpp"
-    text, sites = instrument(kernel.read_text(), r"compute_(?:original|halfneigh|halfneigh_threaded|fullneigh)")
-    kernel.write_text(text)
-    checked(["make", "-f", "Makefile.default", "copy", "CC=mpicxx", "LINK=mpicxx"],
-            cwd=diagnostic, build=True)
-    report = work / "workers.txt"
-    compare_thermo(execute(diagnostic / "miniMD", 4, report), expected, "diagnostic workers=4")
-    require_parallel(report, sites)
+    `objects` replaces the trusted support sources by prebuilt objects (performance timer).
+    """
+    compiler = compiler or app_compiler(config)
+    flags = app_flags(config, tree, trusted, params=params, validation=validation, openmp=openmp,
+                      extra=extra_flags)
+    sources, support = app_sources(config, tree, trusted)
+    sources = [*sources, *(support if objects is None else []), *map(Path, extra_sources)]
+    libs = config.get("libs", [])
+    if not config.get("two_pass"):
+        return [[*compiler, *flags, *map(str, sources), *map(str, objects or []), *libs, "-o", str(output)]]
+    commands, compiled = [], []
+    for index, source in enumerate(sources):
+        stem = Path(workdir) / f"{index}-{source.stem}"
+        # Upstream macros may expand to literal pragmas; they only become directives
+        # when the preprocessed file is compiled in a second invocation.
+        commands.append([*compiler, *flags, "-E", str(source), "-o", f"{stem}.2.cpp"])
+        commands.append([*compiler, *flags, "-c", f"{stem}.2.cpp", "-o", f"{stem}.o"])
+        compiled.append(f"{stem}.o")
+    commands.append([*compiler, *flags, *compiled, *map(str, objects or []), *libs, "-o", str(output)])
+    return commands
 
 
-LUD_SOURCES = ("lud.c", "lud_base.c", "common.c")
-LUD_TIMING = re.compile(r"^Time consumed\(ms\):.*\n?", re.M)
+def generate_hotspot3d(path, size, layers, seed, low, high):
+    rng = random.Random(seed)
+    with open(path, "w", encoding="utf-8") as handle:
+        for _ in range(size * size * layers):
+            handle.write(f"{low + (high - low) * rng.random():.6f}\n")
 
 
-def lud_matrix(path, size, seed):
-    """Write a diagonally dominant matrix so the unpivoted factorization is stable."""
+def generate_bfs_graph(path, nodes, degree, seed):
+    """Rodinia graph format: nodes, (start, edges) per node, source, edge count, (id, cost) per edge."""
+    rng = random.Random(seed)
+    edges, rows, start = [], [], 0
+    for node in range(nodes):
+        count = rng.randint(1, 2 * degree - 1)
+        targets = [rng.randrange(nodes) for _ in range(count)]
+        # A ring edge keeps every node reachable from the source.
+        targets.append((node + 1) % nodes)
+        rows.append(f"{start} {len(targets)}")
+        edges.extend(f"{target} {rng.randint(1, 10)}" for target in targets)
+        start += len(targets)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(f"{nodes}\n" + "\n".join(rows) + f"\n\n0\n\n{len(edges)}\n" + "\n".join(edges) + "\n")
+
+
+def generate_lud_matrix(path, size, seed):
+    """Diagonally dominant matrix so the unpivoted LU factorization is stable."""
     rng = random.Random(seed)
     rows = [" ".join(f"{rng.random() + (size if i == j else 0):.6f}" for j in range(size))
             for i in range(size)]
-    path.write_text(f"{size}\n" + "\n".join(rows) + "\n", encoding="utf-8")
-    return path
+    Path(path).write_text(f"{size}\n" + "\n".join(rows) + "\n", encoding="utf-8")
 
 
-def lud_output(stdout, label):
-    # Wall-clock time is the only nondeterministic line; the verification dump is exact.
-    text = LUD_TIMING.sub("", stdout)
-    if ">>>Verify<<<<" not in text:
-        raise ValidationFailure(f"missing LUD verification output: {label}")
-    return text
+GENERATORS = {"hotspot3d": generate_hotspot3d, "bfs_graph": generate_bfs_graph,
+              "lud_matrix": generate_lud_matrix}
 
 
-def build_c(compiler, sources, work, output, *, extra=()):
-    checked([*compiler, "-O3", "-fopenmp", *extra, *map(str, sources), "-lm", "-o", output],
-            cwd=work, build=True)
+def app_inputs(config, params, directory):
+    """Generate the inputs of one workload once; returns placeholder name -> path."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for name, spec in config.get("inputs", {}).items():
+        arguments = {key: (int(app_substitute(value, params)) if isinstance(value, str) else value)
+                     for key, value in spec.items() if key != "generator"}
+        path = directory / (f"{name}-" + "-".join(f"{key}{value}" for key, value in sorted(arguments.items())))
+        if not path.exists():
+            pending = path.with_suffix(".tmp")
+            GENERATORS[spec["generator"]](pending, **arguments)
+            pending.replace(path)
+        paths[name] = path
+    return paths
 
 
-def validate_lud(root, work):
-    """Rodinia LU decomposition: exact comparison of the factorization dump."""
-    compiler = shlex.split(os.environ.get("CC") or "cc")
-    reference = work / "reference"
-    candidate = work / "candidate"
-    build_c(compiler, [root / "tests/reference" / name for name in LUD_SOURCES], work, reference)
-    build_c(compiler, [root / "src" / name for name in LUD_SOURCES], work, candidate)
-    expected = {}
-    for size in (64, 128):
-        matrix = lud_matrix(work / f"matrix_{size}.dat", size, seed=size)
-        expected[size] = lud_output(
-            checked([reference, "-v", "-i", matrix], cwd=work).stdout, f"reference size={size}")
-        for workers in (1, 4):
-            actual = lud_output(checked([candidate, "-v", "-i", matrix], cwd=work,
-                                        workers=workers).stdout, f"candidate size={size}")
-            compare_bytes(actual, expected[size], f"candidate size={size} workers={workers}")
-    # Probe the factorization kernel only; the verification dump runs outside the probe window.
-    text, sites = instrument((root / "src/lud_base.c").read_text(), r"lud_base")
-    diagnostic = work / "diagnostic"
-    shutil.copytree(root / "src", diagnostic)
-    (diagnostic / "lud_base.c").write_text(text)
-    build_c(compiler, [diagnostic / name for name in LUD_SOURCES], work, work / "diagnostic_lud")
-    report = work / "workers.txt"
-    actual = lud_output(checked([work / "diagnostic_lud", "-v", "-i", work / "matrix_128.dat"],
-                                cwd=work, workers=4, report=report).stdout, "diagnostic")
-    compare_bytes(actual, expected[128], "diagnostic size=128 workers=4")
-    require_parallel(report, sites)
+def app_args(config, executable, params, workers, inputs, *, input_dir, trusted, validation=False):
+    values = {key: value for key, value in params.items() if not isinstance(value, (dict, list))}
+    values.update({name: str(path) for name, path in inputs.items()})
+    values.update(workers=workers, exe=executable, input=input_dir, trusted=trusted)
+    args = [app_substitute(arg, values) for arg in config["args"]]
+    args += [app_substitute(arg, values) for arg in (config.get("validation_args", []) if validation else [])]
+    return args if any("{exe}" in arg for arg in config["args"]) else [str(executable), *args]
 
 
-HPCCG_SOURCES_GLOB = "*.cpp"
-HPCCG_LINE = re.compile(
-    r"^(Initial Residual = |Iteration = \s*\d+\s+Residual = |Number of iterations: |Final residual: )(\S+)\s*$",
-    re.M)
-HPCCG_SIZES = ("20 20 20", "12 24 16")
+def app_clear_outputs(config, cwd):
+    for name in config.get("outputs", ["stdout"]):
+        if name not in ("stdout", "stderr"):
+            (Path(cwd) / name).unlink(missing_ok=True)
 
 
-def hpccg_history(stdout, label):
-    """Residual history and iteration count. Timing and YAML fields are ignored."""
-    rows = [(" ".join(match[1].split()), float(match[2])) for match in HPCCG_LINE.finditer(stdout)]
-    keys = [key for key, _ in rows]
-    if not rows or "Initial Residual =" not in keys or "Number of iterations:" not in keys \
-            or "Final residual:" not in keys:
-        raise ValidationFailure(f"missing HPCCG residual output: {label}")
-    if not all(math.isfinite(value) for _, value in rows):
-        raise ValidationFailure(f"non-finite HPCCG residual: {label}")
+def app_collect(config, stdout, stderr, cwd):
+    """Concatenate declared outputs into `== name ==` sections; ignored (timing) lines are dropped."""
+    parts = []
+    for name in config.get("outputs", ["stdout"]):
+        if name in ("stdout", "stderr"):
+            text = stdout if name == "stdout" else stderr
+        else:
+            path = Path(cwd) / name
+            text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        parts.append(f"== {name} ==\n{text}" + ("" if not text or text.endswith("\n") else "\n"))
+    ignore = [re.compile(pattern) for pattern in config.get("ignore", [])]
+    text = "".join(parts)
+    return "\n".join(line for line in text.splitlines() if not any(rx.search(line) for rx in ignore))
+
+
+def app_rows(text, patterns):
+    rows = []
+    for line in text.splitlines():
+        for pattern in patterns:
+            match = re.search(pattern, line)
+            if match:
+                key, *values = match.groups()
+                rows.append((" ".join(key.split()), [float(value) for value in values]))
+                break
     return rows
 
 
-def hpccg_compare(actual, expected, label):
+def app_sections(rows, section, label):
+    """Group rows that follow a `section` row (e.g. a timestep) into field -> values maps."""
+    groups = []
+    for key, values in rows:
+        if key == section:
+            groups.append((values, {}))
+        elif not groups or key in groups[-1][1]:
+            raise ValidationFailure(f"misplaced or duplicate output field {key}: {label}")
+        else:
+            groups[-1][1][key] = values
+    return groups
+
+
+def app_close(mine, theirs, rel, absolute):
+    return len(mine) == len(theirs) and all(
+        math.isfinite(a) and math.isclose(a, b, rel_tol=rel, abs_tol=absolute) for a, b in zip(mine, theirs))
+
+
+def app_runtime_checks(config, text, workers, label, worker_patterns_only=False):
+    """Required/forbidden patterns; {workers} is the worker count of this run.
+
+    Performance runs check only the patterns that mention {workers} (e.g. a reported
+    thread count), because they run without validation flags and arguments.
+    """
+    compare = config.get("compare", {})
+
+    def selected(key):
+        return [p for p in compare.get(key, []) if not worker_patterns_only or "{workers}" in p]
+
+    for pattern in selected("required"):
+        if not re.search(app_substitute(pattern, {"workers": workers}), text, re.M):
+            raise ValidationFailure(f"missing required output /{pattern}/: {label}")
+    for pattern in selected("forbidden"):
+        if re.search(app_substitute(pattern, {"workers": workers}), text, re.M):
+            raise ValidationFailure(f"forbidden output /{pattern}/: {label}")
+
+
+def app_compare(actual, expected, config, label, workers=1):
+    """Compare collected outputs; raises ValidationFailure on mismatch.
+
+    exact    identical text
+    numeric  same tokens; numbers within rel_tol/abs_tol
+    values   rows extracted by `patterns` (first group = key, others = numbers) match in
+             order within tolerance; rows whose values are all below `floor` are converged
+             roundoff and may appear in only one run; with `section`, fields are grouped
+             under each section row and compared by name.
+    """
     print(f"output comparison: {label}", file=sys.stderr)
-    if [key for key, _ in actual] != [key for key, _ in expected]:
-        raise ValidationFailure(f"HPCCG residual history structure differs from reference: {label}")
-    for (key, value), (_, reference) in zip(actual, expected):
-        # Reductions may reorder sums; the sub-1e-10 residual tail is roundoff noise.
-        if not math.isclose(value, reference, rel_tol=1e-6, abs_tol=1e-10):
-            raise ValidationFailure(
-                f"HPCCG reference mismatch ({label}, {key}): candidate={value}, reference={reference}")
+    for name, body in zip(SECTION.findall(actual), SECTION.split(actual)[2::2]):
+        if not body.strip():
+            raise ValidationFailure(f"missing output ({name}): {label}")
+    app_runtime_checks(config, actual, workers, label)
+    compare = config.get("compare", {"mode": "exact"})
+    mode = compare["mode"]
+    rel, absolute = compare.get("rel_tol", 0.0), compare.get("abs_tol", 0.0)
+    if mode == "exact":
+        if actual != expected:
+            raise ValidationFailure(f"output differs from reference: {label}")
+        return
+    if mode == "numeric":
+        tokens = [re.split(r"[\s,]+", text.strip()) for text in (actual, expected)]
+        if len(tokens[0]) != len(tokens[1]):
+            raise ValidationFailure(f"output structure differs from reference: {label}")
+        for index, (mine, theirs) in enumerate(zip(*tokens)):
+            if mine == theirs:
+                continue
+            if not (NUMBER.fullmatch(mine) and NUMBER.fullmatch(theirs)) or \
+                    not app_close([float(mine)], [float(theirs)], rel, absolute):
+                raise ValidationFailure(
+                    f"output differs from reference at token {index} ({mine} vs {theirs}): {label}")
+        return
+    if mode != "values":
+        raise ValidationFailure(f"unknown comparison mode: {mode}")
+    floor = compare.get("floor", 0.0)
+    rows = [[row for row in app_rows(text, compare["patterns"])
+             if not row[1] or any(abs(value) >= floor for value in row[1])]
+            for text in (actual, expected)]
+    if not rows[1]:
+        raise ValidationFailure(f"reference produced no comparable rows: {label}")
+    if compare.get("section"):
+        groups = [app_sections(item, compare["section"], label) for item in rows]
+        if [step for step, _ in groups[0]] != [step for step, _ in groups[1]] or \
+                any(mine.keys() != theirs.keys() for (_, mine), (_, theirs) in zip(*groups)):
+            raise ValidationFailure(f"output rows differ from reference: {label}")
+        pairs = [((f"{compare['section']} {step[0]:g}", name), mine[name], theirs[name])
+                 for (step, mine), (_, theirs) in zip(*groups) for name in theirs]
+    else:
+        if [key for key, _ in rows[0]] != [key for key, _ in rows[1]]:
+            raise ValidationFailure(f"output rows differ from reference: {label}")
+        pairs = [(key, mine, theirs) for (key, mine), (_, theirs) in zip(*rows)]
+    for key, mine, theirs in pairs:
+        if not app_close(mine, theirs, rel, absolute):
+            raise ValidationFailure(f"reference mismatch ({label}, {key}): candidate={mine}, reference={theirs}")
 
 
-def validate_hpccg(root, work):
-    """Mantevo HPCCG: CG residual history within roundoff tolerance, plus a parallel-kernel probe."""
-    compiler = shlex.split(os.environ.get("CXX") or "c++")
-    reference = work / "reference"
-    candidate = work / "candidate"
-    build_c(compiler, sorted((root / "tests/reference").glob(HPCCG_SOURCES_GLOB)), work, reference)
-    build_c(compiler, sorted((root / "src").glob(HPCCG_SOURCES_GLOB)), work, candidate)
-    expected = {}
-    for size in HPCCG_SIZES:
-        dims = size.split()
-        expected[size] = hpccg_history(
-            checked([reference, *dims], cwd=work).stdout, f"reference size={size}")
+def validate_app(root, work):
+    config = app_config(root)
+    trusted, input_dir = root / "tests/reference", root / "input"
+
+    def build(tree, name):
+        directory = work / f"build-{name}"
+        directory.mkdir()
+        for command in app_build_commands(config, tree, directory / name, directory, trusted=trusted,
+                                          validation=True):
+            checked(command, cwd=work, build=True)
+        return directory / name
+
+    runs = iter(range(1 << 30))
+
+    def execute(binary, params, workers, report=None):
+        directory = work / f"run-{next(runs)}"
+        directory.mkdir()
+        inputs = app_inputs(config, params, work / "inputs")
+        result = checked(app_args(config, binary, params, workers, inputs, input_dir=input_dir,
+                                  trusted=trusted, validation=True),
+                         cwd=directory, workers=workers, report=report)
+        return app_collect(config, result.stdout, result.stderr, directory)
+
+    # Compile and validate the real source before building the instrumented probe.
+    candidate, reference = build(root / "src", "candidate"), build(trusted, "reference")
+    expected = []
+    for index, params in enumerate(config["validation_cases"]):
+        expected.append(execute(reference, params, 1))
         for workers in (1, 4):
-            actual = hpccg_history(checked([candidate, *dims], cwd=work, workers=workers).stdout,
-                                   f"candidate size={size}")
-            hpccg_compare(actual, expected[size], f"candidate size={size} workers={workers}")
-    # Probe the sparse matrix-vector product, the dominant CG kernel.
-    text, sites = instrument((root / "src/HPC_sparsemv.cpp").read_text(), r"HPC_sparsemv")
+            app_compare(execute(candidate, params, workers), expected[index], config,
+                        f"candidate case={index} workers={workers}", workers)
+    # Probe only the declared kernel functions, outside setup and output code.
+    kernel = config["kernel"]
     diagnostic = work / "diagnostic"
-    shutil.copytree(root / "src", diagnostic)
-    (diagnostic / "HPC_sparsemv.cpp").write_text(text)
-    build_c(compiler, sorted(diagnostic.glob(HPCCG_SOURCES_GLOB)), work, work / "diagnostic_hpccg")
+    shutil.copytree(root / "src", diagnostic, ignore=shutil.ignore_patterns("build", "Obj_*", "*.o"))
+    text, sites = instrument((root / "src" / kernel["file"]).read_text(), kernel["functions"])
+    (diagnostic / kernel["file"]).write_text(text)
+    binary = build(diagnostic, "diagnostic")
+    index = config.get("probe_case", 0)
     report = work / "workers.txt"
-    actual = hpccg_history(checked([work / "diagnostic_hpccg", *HPCCG_SIZES[0].split()], cwd=work,
-                                   workers=4, report=report).stdout, "diagnostic")
-    hpccg_compare(actual, expected[HPCCG_SIZES[0]], "diagnostic size=20x20x20 workers=4")
+    app_compare(execute(binary, config["validation_cases"][index], 4, report), expected[index], config,
+                f"diagnostic case={index} workers=4", 4)
     require_parallel(report, sites)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("family", choices=("polybench", "hotspot", "minimd", "lud", "hpccg"))
+    parser.add_argument("family", choices=("app",), help="task specification format (tests/app.json)")
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="parallel-validation-") as temporary:
-            {"polybench": validate_polybench, "hotspot": validate_hotspot,
-             "minimd": validate_minimd, "lud": validate_lud,
-             "hpccg": validate_hpccg}[args.family](args.root.resolve(), Path(temporary))
-    except (ValidationFailure, OSError, ValueError) as error:
+            validate_app(args.root.resolve(), Path(temporary))
+    except (ValidationFailure, OSError, ValueError, KeyError) as error:
         print(f"parallel validation failed: {error}", file=sys.stderr)
         return error.code if isinstance(error, ValidationFailure) else 1
-    print(f"{args.family}: reference output and parallel kernel execution validated")
+    print("reference output and parallel kernel execution validated")
     return 0
 
 

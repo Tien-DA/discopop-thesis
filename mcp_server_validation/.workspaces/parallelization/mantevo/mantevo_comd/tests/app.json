@@ -1,0 +1,58 @@
+{
+  "language": "c",
+  "reference": "parallel",
+  "sources": [
+    "*.c"
+  ],
+  "flags": [
+    "-std=c99",
+    "-DDOUBLE"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "args": [
+    "-x",
+    "{n}",
+    "-y",
+    "{n}",
+    "-z",
+    "{n}",
+    "-N",
+    "{steps}",
+    "-n",
+    "{rate}"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "compare": {
+    "mode": "values",
+    "rel_tol": 1e-08,
+    "abs_tol": 1e-09,
+    "required": [
+      "no atoms lost"
+    ],
+    "patterns": [
+      "^\\s+(\\d+)\\s+[-+0-9.eE]+\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s+\\S+\\s+(\\d+)\\s*$",
+      "^(Initial energy) : (\\S+), atom count : (\\d+)",
+      "^\\s*(Final energy)\\s*: (\\S+)"
+    ]
+  },
+  "kernel": {
+    "file": "ljForce.c",
+    "functions": "ljForce"
+  },
+  "validation_cases": [
+    {
+      "n": 8,
+      "steps": 20,
+      "rate": 5
+    },
+    {
+      "n": 12,
+      "steps": 10,
+      "rate": 10
+    }
+  ]
+}

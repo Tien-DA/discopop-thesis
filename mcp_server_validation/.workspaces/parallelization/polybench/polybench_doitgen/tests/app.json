@@ -1,0 +1,44 @@
+{
+  "language": "c",
+  "kernel_timer": "polybench",
+  "sources": [
+    "*.c"
+  ],
+  "trusted_sources": [
+    "polybench.c"
+  ],
+  "flags": [
+    "-std=c11",
+    "-D_POSIX_C_SOURCE=200112L",
+    "-D_XOPEN_SOURCE=600",
+    "-include",
+    "{trusted}/polybench.h",
+    "-include",
+    "{trusted}/doitgen.h",
+    "-I{trusted}"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "validation_flags": [
+    "-DPOLYBENCH_DUMP_ARRAYS"
+  ],
+  "args": [],
+  "outputs": [
+    "stderr"
+  ],
+  "compare": {
+    "mode": "exact"
+  },
+  "kernel": {
+    "file": "doitgen.c",
+    "functions": "kernel_\\w+"
+  },
+  "validation_cases": [
+    {
+      "defines": {
+        "SMALL_DATASET": 1
+      }
+    }
+  ]
+}

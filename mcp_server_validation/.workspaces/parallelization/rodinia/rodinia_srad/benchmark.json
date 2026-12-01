@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_srad_openmp",
+  "task": "Parallelize the Rodinia SRAD (speckle reducing anisotropic diffusion, version 2) image-processing application with OpenMP. Every iteration computes a region-of-interest statistic, diffusion coefficients and an image update over the whole image on one thread. Preserve the printed output image (built with -DOUTPUT) within single-precision roundoff and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/srad 128 128 0 127 0 127 4 0.5 2",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

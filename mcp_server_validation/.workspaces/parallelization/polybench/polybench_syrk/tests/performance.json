@@ -1,34 +1,37 @@
 {
-  "kind": "polybench",
-  "source": "syrk.c",
-  "header": "syrk.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "NI": 128,
       "NJ": 128
     }
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 256,
         "NJ": 256
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 512,
         "NJ": 512
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 1024,
         "NJ": 1024
       }
     },
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "NI": 2048,
         "NJ": 2048
       }

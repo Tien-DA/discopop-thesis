@@ -1,9 +1,8 @@
 {
-  "kind": "polybench",
-  "source": "fdtd-apml.c",
-  "header": "fdtd-apml.h",
+  "kind": "app",
   "small_workload": {
-    "dimensions": {
+    "defines": {
+      "SMALL_DATASET": 1,
       "CZ": 64,
       "CYM": 64,
       "CXM": 64
@@ -11,7 +10,8 @@
   },
   "calibration_workloads": [
     {
-      "dimensions": {
+      "defines": {
+        "SMALL_DATASET": 1,
         "CZ": 128,
         "CYM": 128,
         "CXM": 128

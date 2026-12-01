@@ -1,0 +1,41 @@
+{
+  "language": "c++",
+  "reference": "parallel",
+  "sources": [
+    "*.cpp"
+  ],
+  "inputs": {
+    "graph": {
+      "generator": "bfs_graph",
+      "nodes": "{nodes}",
+      "degree": 6,
+      "seed": 7
+    }
+  },
+  "args": [
+    "{workers}",
+    "{graph}"
+  ],
+  "outputs": [
+    "stdout",
+    "result.txt"
+  ],
+  "ignore": [
+    "^Compute time"
+  ],
+  "compare": {
+    "mode": "exact"
+  },
+  "kernel": {
+    "file": "bfs.cpp",
+    "functions": "BFSGraph"
+  },
+  "validation_cases": [
+    {
+      "nodes": 4096
+    },
+    {
+      "nodes": 30000
+    }
+  ]
+}

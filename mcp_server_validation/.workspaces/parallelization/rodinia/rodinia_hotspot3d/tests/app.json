@@ -1,0 +1,65 @@
+{
+  "language": "c",
+  "reference": "parallel",
+  "sources": [
+    "*.c"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "inputs": {
+    "power": {
+      "generator": "hotspot3d",
+      "size": "{size}",
+      "layers": "{layers}",
+      "seed": 11,
+      "low": 0.0,
+      "high": 0.004
+    },
+    "temp": {
+      "generator": "hotspot3d",
+      "size": "{size}",
+      "layers": "{layers}",
+      "seed": 12,
+      "low": 320.0,
+      "high": 340.0
+    }
+  },
+  "args": [
+    "{size}",
+    "{layers}",
+    "{iterations}",
+    "{power}",
+    "{temp}",
+    "output.out"
+  ],
+  "outputs": [
+    "stdout",
+    "output.out"
+  ],
+  "ignore": [
+    "^Time:",
+    "threads running"
+  ],
+  "compare": {
+    "mode": "numeric",
+    "rel_tol": 1e-05,
+    "abs_tol": 1e-06
+  },
+  "kernel": {
+    "file": "3D.c",
+    "functions": "computeTemp\\w+"
+  },
+  "validation_cases": [
+    {
+      "size": 64,
+      "layers": 8,
+      "iterations": 5
+    },
+    {
+      "size": 32,
+      "layers": 4,
+      "iterations": 8
+    }
+  ]
+}

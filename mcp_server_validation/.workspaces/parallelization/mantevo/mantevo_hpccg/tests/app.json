@@ -1,0 +1,46 @@
+{
+  "language": "c++",
+  "sources": [
+    "*.cpp"
+  ],
+  "libs": [
+    "-lm"
+  ],
+  "args": [
+    "{nx}",
+    "{ny}",
+    "{nz}"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "compare": {
+    "mode": "values",
+    "rel_tol": 1e-06,
+    "abs_tol": 1e-10,
+    "required": [
+      "^Initial Residual = ",
+      "^Number of iterations: ",
+      "^Final residual: "
+    ],
+    "patterns": [
+      "^(Initial Residual = |Iteration = \\s*\\d+\\s+Residual = |Number of iterations: |Final residual: )(\\S+)\\s*$"
+    ]
+  },
+  "kernel": {
+    "file": "HPC_sparsemv.cpp",
+    "functions": "HPC_sparsemv"
+  },
+  "validation_cases": [
+    {
+      "nx": 20,
+      "ny": 20,
+      "nz": 20
+    },
+    {
+      "nx": 12,
+      "ny": 24,
+      "nz": 16
+    }
+  ]
+}

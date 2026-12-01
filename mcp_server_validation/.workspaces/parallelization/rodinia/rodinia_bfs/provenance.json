@@ -1,0 +1,15 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": [
+    "openmp/bfs/bfs.cpp"
+  ],
+  "reference": "tests/reference holds the upstream OpenMP implementation (packaging changes below apply to both trees).",
+  "packaging_changes": [
+    "The serial baseline in src is the upstream OpenMP program without `#define OPEN` (OpenMP directives and the omp_get_wtime timer) and without the omp.h include.",
+    "The Rodinia graph files are not part of the mirror. Graphs in the Rodinia format are generated with a fixed seed (1 to 11 random edges per node plus a ring edge, so every node is reachable); input/graph4096.txt is used for profiling."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}

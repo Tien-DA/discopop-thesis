@@ -68,7 +68,7 @@ version = {file = "VERSION"}
 # this directory is the package itself; mapping it (instead of discovering the package
 # in "..") keeps the sources inside the sdist, so the wheel built from it is not empty
 package-dir = {"mcp_server" = "."}
-packages = ["mcp_server", "mcp_server.tools"]
+packages = ["mcp_server", "mcp_server.tools", "mcp_server.tools.common", "mcp_server.tools.core", "mcp_server.tools.low_level"]
 zip-safe = true
 # Package data is not needed; with it on, a stale egg-info SOURCES.txt listing
 # build/lib/... files would bring the build output back in as package data.

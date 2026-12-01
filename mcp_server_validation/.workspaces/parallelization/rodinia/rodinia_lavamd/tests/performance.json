@@ -1,0 +1,17 @@
+{
+  "kind": "app",
+  "small_workload": {
+    "boxes": 4
+  },
+  "calibration_workloads": [
+    {
+      "boxes": 8
+    },
+    {
+      "boxes": 10
+    },
+    {
+      "boxes": 14
+    }
+  ]
+}

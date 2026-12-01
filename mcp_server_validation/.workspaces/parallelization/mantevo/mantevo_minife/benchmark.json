@@ -1,0 +1,10 @@
+{
+  "name": "mantevo_minife_openmp",
+  "task": "Parallelize the Mantevo miniFE implicit finite-element mini-application with OpenMP. The serial baseline generates the matrix structure, assembles the element matrices into a sparse linear system, imposes boundary conditions and solves it with conjugate gradients on one thread. Preserve the residual history within roundoff tolerance and the verified solution, and keep genuine OpenMP parallel work.",
+  "language": "C++",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/miniFE.x nx=16 ny=16 nz=16 verify_solution=1",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

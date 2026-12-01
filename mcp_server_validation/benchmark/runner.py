@@ -948,7 +948,8 @@ class BenchmarkRunner:
             print("\n  Workloads:")
             for workload in workloads:
                 parameters = workload.get("parameters", {})
-                dimensions = parameters.get("dimensions", parameters)
+                # PolyBench workloads are preprocessor defines (dataset and dimensions).
+                dimensions = parameters.get("defines", parameters.get("dimensions", parameters))
                 size = ", ".join(f"{key}={value}" for key, value in dimensions.items())
                 print(f"    {workload.get('label')}: {size}; batch={workload.get('batch_invocations')}")
 

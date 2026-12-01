@@ -1,0 +1,35 @@
+{
+  "language": "c++",
+  "reference": "parallel",
+  "sources": [
+    "*.cpp"
+  ],
+  "args": [
+    "{size}",
+    "10",
+    "{workers}"
+  ],
+  "outputs": [
+    "stdout",
+    "result.txt"
+  ],
+  "ignore": [
+    "^Total time",
+    "^Num of threads"
+  ],
+  "compare": {
+    "mode": "exact"
+  },
+  "kernel": {
+    "file": "needle.cpp",
+    "functions": "nw_optimized"
+  },
+  "validation_cases": [
+    {
+      "size": 256
+    },
+    {
+      "size": 1024
+    }
+  ]
+}

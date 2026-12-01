@@ -1,0 +1,43 @@
+{
+  "language": "c++",
+  "reference": "parallel",
+  "sources": [
+    "*.cpp"
+  ],
+  "validation_flags": [
+    "-DOUTPUT"
+  ],
+  "args": [
+    "{size}",
+    "{size}",
+    "0",
+    "127",
+    "0",
+    "127",
+    "{workers}",
+    "0.5",
+    "{iterations}"
+  ],
+  "outputs": [
+    "stdout"
+  ],
+  "compare": {
+    "mode": "numeric",
+    "rel_tol": 0.0001,
+    "abs_tol": 0.0001
+  },
+  "kernel": {
+    "file": "srad.cpp",
+    "functions": "main"
+  },
+  "validation_cases": [
+    {
+      "size": 128,
+      "iterations": 2
+    },
+    {
+      "size": 256,
+      "iterations": 5
+    }
+  ]
+}

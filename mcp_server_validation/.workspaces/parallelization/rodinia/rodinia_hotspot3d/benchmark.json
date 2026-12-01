@@ -1,0 +1,10 @@
+{
+  "name": "rodinia_hotspot3d_openmp",
+  "task": "Parallelize the Rodinia HotSpot3D thermal simulation with OpenMP. The serial baseline applies a 7-point stencil to a 3D grid for a number of time steps and checks the result against a second serial solver. Preserve the printed accuracy and the temperature grid written to the output file, and keep genuine OpenMP parallel work.",
+  "language": "C",
+  "parallel_framework": "OpenMP",
+  "build_command": "make all",
+  "test_command": "make test",
+  "profiling_command": "./build/3D 64 8 10 input/power_64x8 input/temp_64x8 build/output.out",
+  "performance_command": "bash tests/measure_parallelism.sh"
+}

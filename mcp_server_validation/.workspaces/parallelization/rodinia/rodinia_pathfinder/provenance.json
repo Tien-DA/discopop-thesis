@@ -1,0 +1,16 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": [
+    "openmp/pathfinder/pathfinder.cpp",
+    "openmp/pathfinder/timer.h"
+  ],
+  "reference": "tests/reference holds the upstream OpenMP implementation (packaging changes below apply to both trees).",
+  "packaging_changes": [
+    "The serial baseline in src is the upstream OpenMP program with its OpenMP directive removed.",
+    "The BENCH_PRINT dump of the complete input grid in init() is removed from both trees; it printed rows*cols numbers and dominated the runtime. The first input row and the result row are still printed."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}

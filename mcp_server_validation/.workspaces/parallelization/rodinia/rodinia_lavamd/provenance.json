@@ -1,0 +1,24 @@
+{
+  "suite": "Rodinia",
+  "version": "3.1",
+  "upstream_repository": "https://github.com/yuhc/gpu-rodinia",
+  "commit": "9c10d3ea16ddba2ba057cc3951a9efc4c2cc18a4",
+  "source_paths": [
+    "openmp/lavaMD/main.c",
+    "openmp/lavaMD/main.h",
+    "openmp/lavaMD/kernel/kernel_cpu.c",
+    "openmp/lavaMD/kernel/kernel_cpu.h",
+    "openmp/lavaMD/util/num/num.c",
+    "openmp/lavaMD/util/num/num.h",
+    "openmp/lavaMD/util/timer/timer.c",
+    "openmp/lavaMD/util/timer/timer.h"
+  ],
+  "reference": "tests/reference holds the upstream OpenMP implementation (packaging changes below apply to both trees).",
+  "packaging_changes": [
+    "The serial baseline in src is the upstream OpenMP program; kernel/kernel_cpu.c has its OpenMP directive, omp_set_num_threads call and omp.h include removed.",
+    "Both trees seed the random input with srand(2) instead of srand(time(NULL)), so outputs are reproducible.",
+    "Both trees add the missing <string.h>, <time.h> and <sys/time.h> includes required by current compilers.",
+    "Builds use the upstream -DOUTPUT switch so the forces are written to result.txt."
+  ],
+  "license": "Rodinia license terms (University of Virginia, 2008-2011); copied as LICENSE"
+}
